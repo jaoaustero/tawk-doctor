@@ -1,7 +1,8 @@
 import { defineBackground } from 'wxt/utils/define-background';
+import { diagnoseTab } from '@/src/diagnosis/diagnose';
 import { clearTimeline, recordEvent } from '@/src/event-store';
 import { isTawkUrl } from '@/src/tawk-hosts';
-import { isPageEventMessage, type TimelineEvent } from '@/src/types';
+import { isDiagnoseRequest, isPageEventMessage, type TimelineEvent } from '@/src/types';
 
 const TAWK_URL_FILTERS = ['*://*.tawk.to/*', '*://*.tawk.link/*', '*://*.tawkto.link/*'];
 
@@ -55,6 +56,14 @@ export default defineBackground(() => {
 		if (!isPageEventMessage(message) || sender.tab?.id === undefined) return;
 
 		void recordEvent(buildEvent(sender.tab.id, message.event));
+	});
+
+	chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+		if (!isDiagnoseRequest(message)) return;
+
+		void diagnoseTab(message.tabId).then(sendResponse);
+
+		return true;
 	});
 
 	chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {

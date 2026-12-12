@@ -9,7 +9,7 @@ export default defineConfig({
 	manifest: {
 		name: 'Tawk Doctor',
 		description: 'Diagnose why the Tawk.to chat widget is not showing or is hidden.',
-		permissions: ['sidePanel', 'webRequest', 'storage', 'tabs', 'activeTab'],
+		permissions: ['sidePanel', 'webRequest', 'storage', 'tabs', 'activeTab', 'scripting'],
 		host_permissions: ['*://*.tawk.to/*', '*://*.tawk.link/*', '*://*.tawkto.link/*'],
 	},
 });

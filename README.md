@@ -31,9 +31,12 @@ npm install
 3. Click **Load unpacked** and select `.output/chrome-mv3`.
 4. Open a site with Tawk, then click the Tawk Doctor icon to open the side panel.
 
-## Current scope (Phase 1)
+## Current scope
 
-- Captures Tawk network requests, WebSocket open/close, console errors and CSP violations per tab.
-- Side panel shows the timeline for the active tab, with Reload & capture and Clear.
+- **Timeline:** captures Tawk network requests, WebSocket open/close, console errors and CSP violations per tab.
+- **Run diagnosis:** reads the page (loader, mount points, computed styles), fetches widget settings from `va.tawk.to`, and runs six rules:
+  embed missing, requests blocked by the browser, failed settings request, repeated socket failures,
+  visibility settings that hide the widget for this device (and `autoStart`), and page CSS that hides or covers the launcher.
+- **Checks:** every run lists the raw facts it used, so support can rule things out.
 
-Diagnosis rules, settings lookup and the knowledge base come in later phases (see the plan in `PLAN.md`).
+The knowledge base links and the remaining rules come in later phases (see `PLAN.md`).

@@ -1,29 +1,30 @@
 import { useEffect, useState } from 'react';
+import Findings from '@/entrypoints/sidepanel/Findings';
+import Timeline from '@/entrypoints/sidepanel/Timeline';
 import { timelineKey } from '@/src/event-store';
-import type { TimelineEvent } from '@/src/types';
+import type { DiagnosisReport } from '@/src/diagnosis/types';
+import type { DiagnoseRequest, TimelineEvent } from '@/src/types';
+
+type View = 'findings' | 'timeline';
 
 /**
- * Formats a timestamp as a local clock time.
+ * Side panel: runs diagnosis for the active tab and shows findings or the raw timeline.
  *
- * @param time - Epoch milliseconds.
- * @returns Time as HH:MM:SS.
- */
-function formatTime(time: number): string {
-	return new Date(time).toLocaleTimeString([], { hour12: false });
-}
-
-/**
- * Side panel showing the captured Tawk timeline for the active tab.
- *
- * @returns The timeline view.
+ * @returns The side panel.
  */
 export default function App() {
 	const [tabId, setTabId] = useState<number | null>(null);
 	const [events, setEvents] = useState<TimelineEvent[]>([]);
+	const [report, setReport] = useState<DiagnosisReport | null>(null);
+	const [running, setRunning] = useState(false);
+	const [view, setView] = useState<View>('findings');
 
 	useEffect(() => {
 		const syncActiveTab = () => {
-			void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => setTabId(tab?.id ?? null));
+			void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+				setTabId(tab?.id ?? null);
+				setReport(null);
+			});
 		};
 
 		syncActiveTab();
@@ -52,6 +53,19 @@ export default function App() {
 		return () => chrome.storage.onChanged.removeListener(onChanged);
 	}, [tabId]);
 
+	const runDiagnosis = () => {
+		if (tabId === null) return;
+
+		setRunning(true);
+
+		const request: DiagnoseRequest = { type: 'tawk-doctor:diagnose', tabId };
+
+		void chrome.runtime.sendMessage(request).then((response: unknown) => {
+			setRunning(false);
+			setReport(isReport(response) ? response : null);
+		});
+	};
+
 	const reloadAndCapture = () => {
 		if (tabId !== null) void chrome.tabs.reload(tabId);
 	};
@@ -60,47 +74,76 @@ export default function App() {
 		if (tabId !== null) void chrome.storage.session.remove(timelineKey(tabId));
 	};
 
+	const tabClass = (active: boolean) =>
+		`rounded px-3 py-1 ${active ? 'bg-slate-900 text-white' : 'border border-slate-300 hover:bg-slate-100'}`;
+
 	return (
 		<main className='flex min-h-screen flex-col gap-3 bg-white p-4 font-sans text-sm text-slate-800'>
-			<header className='flex items-center justify-between'>
-				<h1 className='text-base font-semibold'>Tawk Doctor</h1>
-				<div className='flex gap-2'>
+			<header className='flex flex-col gap-2'>
+				<div className='flex items-center justify-between'>
+					<h1 className='text-base font-semibold'>Tawk Doctor</h1>
+					<div className='flex gap-2'>
+						<button
+							type='button'
+							onClick={runDiagnosis}
+							disabled={tabId === null || running}
+							className='rounded bg-slate-900 px-3 py-1 text-white hover:bg-slate-700 disabled:opacity-50'>
+							{running ? 'Running…' : 'Run diagnosis'}
+						</button>
+					</div>
+				</div>
+				<div className='flex gap-2 text-xs'>
 					<button
 						type='button'
 						onClick={reloadAndCapture}
 						disabled={tabId === null}
-						className='rounded bg-slate-900 px-3 py-1 text-white hover:bg-slate-700 disabled:opacity-50'>
+						className='rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-50'>
 						Reload &amp; capture
 					</button>
 					<button
 						type='button'
 						onClick={clearTimeline}
 						disabled={tabId === null}
-						className='rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:opacity-50'>
-						Clear
+						className='rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-50'>
+						Clear timeline
 					</button>
 				</div>
 			</header>
 
-			{events.length === 0 ?
-				<p className='text-slate-500'>No Tawk events captured for this tab yet.</p>
-			:	<ol className='flex flex-col gap-2'>
-					{events.map((event) => (
-						<li
-							key={event.id}
-							className='rounded border border-slate-200 p-2'>
-							<div className='flex items-center gap-2 text-xs text-slate-500'>
-								<time dateTime={new Date(event.time).toISOString()}>{formatTime(event.time)}</time>
-								<span className='rounded bg-slate-100 px-1.5 py-0.5 uppercase'>{event.source}</span>
-								<span className='font-medium text-slate-800'>{event.kind}</span>
-								{event.status !== undefined && <span>HTTP {event.status}</span>}
-							</div>
-							{event.url && <p className='mt-1 break-all text-xs'>{event.url}</p>}
-							{event.detail && <p className='mt-1 break-words text-xs text-slate-600'>{event.detail}</p>}
-						</li>
-					))}
-				</ol>
-			}
+			<nav
+				className='flex gap-2 text-xs'
+				aria-label='Views'>
+				<button
+					type='button'
+					aria-pressed={view === 'findings'}
+					onClick={() => setView('findings')}
+					className={tabClass(view === 'findings')}>
+					Findings
+				</button>
+				<button
+					type='button'
+					aria-pressed={view === 'timeline'}
+					onClick={() => setView('timeline')}
+					className={tabClass(view === 'timeline')}>
+					Timeline ({events.length})
+				</button>
+			</nav>
+
+			{view === 'findings' ?
+				report ?
+					<Findings report={report} />
+				:	<p className='text-slate-500'>Press Run diagnosis to check this page.</p>
+			:	<Timeline events={events} />}
 		</main>
 	);
+}
+
+/**
+ * Checks whether a runtime response is a diagnosis report.
+ *
+ * @param value - Response from the background worker.
+ * @returns True when the value looks like a report.
+ */
+function isReport(value: unknown): value is DiagnosisReport {
+	return typeof value === 'object' && value !== null && Array.isArray((value as DiagnosisReport).checks);
 }

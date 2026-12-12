@@ -39,3 +39,23 @@ export function isPageEventMessage(message: unknown): message is PageEventMessag
 		typeof (message as { event?: unknown }).event === 'object'
 	);
 }
+
+/** Request from the side panel to diagnose a tab. */
+export interface DiagnoseRequest {
+	type: 'tawk-doctor:diagnose';
+	tabId: number;
+}
+
+/**
+ * Checks whether an unknown runtime message is a diagnose request.
+ *
+ * @param message - Message received by the background worker.
+ * @returns True when the message asks for a diagnosis.
+ */
+export function isDiagnoseRequest(message: unknown): message is DiagnoseRequest {
+	return (
+		typeof message === 'object' &&
+		message !== null &&
+		(message as { type?: unknown }).type === 'tawk-doctor:diagnose'
+	);
+}
