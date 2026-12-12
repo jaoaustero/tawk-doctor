@@ -1,0 +1,11 @@
+{
+	"extends": "./.wxt/tsconfig.json",
+	"compilerOptions": {
+		"strict": true,
+		"jsx": "react-jsx",
+		"noEmit": true,
+		"isolatedModules": true,
+		"types": ["chrome", "vitest/globals"]
+	},
+	"include": ["entrypoints", "src", "tests", "wxt.config.ts", "vitest.config.ts", "eslint.config.ts"]
+}
