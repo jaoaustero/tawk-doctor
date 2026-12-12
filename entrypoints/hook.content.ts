@@ -1,4 +1,5 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
+import { pickSessionFlags } from '@/src/session-flags';
 import { isTawkUrl } from '@/src/tawk-hosts';
 import { PAGE_MESSAGE_SOURCE, type PageEvent } from '@/src/types';
 
@@ -38,6 +39,18 @@ function hookFetch(): void {
 		return originalFetch(input, init).then(
 			(response) => {
 				post({ source: 'network', kind: 'fetch', url, status: response.status });
+
+				if (url.includes('/v1/session/start') && response.ok) {
+					response
+						.clone()
+						.json()
+						.then((body: unknown) => {
+							const flags = pickSessionFlags(body);
+
+							if (flags) post({ source: 'network', kind: 'session-start', url, flags });
+						})
+						.catch(() => undefined);
+				}
 
 				return response;
 			},

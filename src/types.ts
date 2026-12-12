@@ -5,6 +5,13 @@ export const PAGE_MESSAGE_SOURCE = 'tawk-doctor';
 export type EventSource = 'network' | 'page' | 'console' | 'error';
 
 /** One captured Tawk-related event shown in the timeline. */
+/** Non-identifying flags read from the session start response. */
+export interface SessionFlags {
+	agentStatus?: string;
+	consentRequired?: boolean;
+	timezone?: { tzo: number; utc: number };
+}
+
 export interface TimelineEvent {
 	id: string;
 	time: number;
@@ -14,6 +21,7 @@ export interface TimelineEvent {
 	url?: string;
 	status?: number;
 	detail?: string;
+	flags?: SessionFlags;
 }
 
 /** Event posted by the page hook, before the background adds id and tab id. */

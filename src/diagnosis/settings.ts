@@ -1,4 +1,4 @@
-import type { SettingsResult, VisibilityRule, WidgetSettings } from '@/src/diagnosis/types';
+import type { ScheduleSlot, SettingsResult, VisibilityRule, WidgetSettings } from '@/src/diagnosis/types';
 
 const VISITOR_API_BASE = 'https://va.tawk.to';
 
@@ -29,6 +29,46 @@ function toVisibilityRule(value: unknown): VisibilityRule {
 }
 
 /**
+ * Reads the weekly schedule the same way the widget's scheduler store does.
+ *
+ * @param scheduler - Raw scheduler object from settings.
+ * @returns Whether the schedule is enabled and its slots in minutes from midnight.
+ */
+function toSchedule(scheduler: unknown): { enabled: boolean; slots: ScheduleSlot[] } {
+	if (!isRecord(scheduler)) return { enabled: false, slots: [] };
+
+	const enabled = scheduler.enabled === true;
+	const config = isRecord(scheduler.config) ? scheduler.config : undefined;
+	const raw = config?.schedule;
+
+	if (Array.isArray(raw)) {
+		const slots = raw.filter(isRecord).map((slot) => ({
+			day: Number(slot.day),
+			start: Number(slot.start),
+			end: Number(slot.end),
+		}));
+
+		return { enabled, slots };
+	}
+
+	if (!isRecord(raw)) return { enabled, slots: [] };
+
+	const slots: ScheduleSlot[] = [];
+
+	for (const [key, slot] of Object.entries(raw)) {
+		if (!isRecord(slot) || (slot.start === 0 && slot.end === 0)) continue;
+
+		slots.push({
+			day: parseInt(key, 10),
+			start: Math.floor(Number(slot.start) / 60000),
+			end: Math.floor(Number(slot.end) / 60000),
+		});
+	}
+
+	return { enabled, slots };
+}
+
+/**
  * Parses the widget-settings response body.
  *
  * @param body - Parsed JSON body, which wraps the settings in `data`.
@@ -54,6 +94,8 @@ export function parseSettings(body: unknown): WidgetSettings | null {
 			desktop: toVisibilityRule(visibility.desktop),
 			mobile: toVisibilityRule(visibility.mobile),
 		},
+		scheduler: toSchedule(data.scheduler),
+		consentConfigured: isRecord(data.consent) && Object.keys(data.consent).length > 0,
 	};
 }
 

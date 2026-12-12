@@ -1,14 +1,32 @@
 import { useEffect, useState } from 'react';
 import Findings from '@/entrypoints/sidepanel/Findings';
+import Settings from '@/entrypoints/sidepanel/Settings';
 import Timeline from '@/entrypoints/sidepanel/Timeline';
 import { timelineKey } from '@/src/event-store';
 import type { DiagnosisReport } from '@/src/diagnosis/types';
+import { buildMarkdownReport } from '@/src/report';
 import type { DiagnoseRequest, TimelineEvent } from '@/src/types';
 
-type View = 'findings' | 'timeline';
+type View = 'findings' | 'settings' | 'timeline';
+
+const VIEWS: { id: View; label: string }[] = [
+	{ id: 'findings', label: 'Findings' },
+	{ id: 'settings', label: 'Settings' },
+	{ id: 'timeline', label: 'Timeline' },
+];
 
 /**
- * Side panel: runs diagnosis for the active tab and shows findings or the raw timeline.
+ * Checks whether a runtime response is a diagnosis report.
+ *
+ * @param value - Response from the background worker.
+ * @returns True when the value looks like a report.
+ */
+function isReport(value: unknown): value is DiagnosisReport {
+	return typeof value === 'object' && value !== null && Array.isArray((value as DiagnosisReport).checks);
+}
+
+/**
+ * Side panel: runs diagnosis for the active tab and shows findings, settings or the raw timeline.
  *
  * @returns The side panel.
  */
@@ -17,6 +35,7 @@ export default function App() {
 	const [events, setEvents] = useState<TimelineEvent[]>([]);
 	const [report, setReport] = useState<DiagnosisReport | null>(null);
 	const [running, setRunning] = useState(false);
+	const [copied, setCopied] = useState(false);
 	const [view, setView] = useState<View>('findings');
 
 	useEffect(() => {
@@ -66,6 +85,15 @@ export default function App() {
 		});
 	};
 
+	const copyReport = () => {
+		if (!report) return;
+
+		void navigator.clipboard.writeText(buildMarkdownReport(report, events)).then(() => {
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1500);
+		});
+	};
+
 	const reloadAndCapture = () => {
 		if (tabId !== null) void chrome.tabs.reload(tabId);
 	};
@@ -90,6 +118,13 @@ export default function App() {
 							className='rounded bg-slate-900 px-3 py-1 text-white hover:bg-slate-700 disabled:opacity-50'>
 							{running ? 'Running…' : 'Run diagnosis'}
 						</button>
+						<button
+							type='button'
+							onClick={copyReport}
+							disabled={!report}
+							className='rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:opacity-50'>
+							{copied ? 'Copied' : 'Copy report'}
+						</button>
 					</div>
 				</div>
 				<div className='flex gap-2 text-xs'>
@@ -113,37 +148,24 @@ export default function App() {
 			<nav
 				className='flex gap-2 text-xs'
 				aria-label='Views'>
-				<button
-					type='button'
-					aria-pressed={view === 'findings'}
-					onClick={() => setView('findings')}
-					className={tabClass(view === 'findings')}>
-					Findings
-				</button>
-				<button
-					type='button'
-					aria-pressed={view === 'timeline'}
-					onClick={() => setView('timeline')}
-					className={tabClass(view === 'timeline')}>
-					Timeline ({events.length})
-				</button>
+				{VIEWS.map((item) => (
+					<button
+						key={item.id}
+						type='button'
+						aria-pressed={view === item.id}
+						onClick={() => setView(item.id)}
+						className={tabClass(view === item.id)}>
+						{item.id === 'timeline' ? `${item.label} (${events.length})` : item.label}
+					</button>
+				))}
 			</nav>
 
-			{view === 'findings' ?
-				report ?
+			{view === 'findings' &&
+				(report ?
 					<Findings report={report} />
-				:	<p className='text-slate-500'>Press Run diagnosis to check this page.</p>
-			:	<Timeline events={events} />}
+				:	<p className='text-slate-500'>Press Run diagnosis to check this page.</p>)}
+			{view === 'settings' && <Settings settings={report?.settings} />}
+			{view === 'timeline' && <Timeline events={events} />}
 		</main>
 	);
-}
-
-/**
- * Checks whether a runtime response is a diagnosis report.
- *
- * @param value - Response from the background worker.
- * @returns True when the value looks like a report.
- */
-function isReport(value: unknown): value is DiagnosisReport {
-	return typeof value === 'object' && value !== null && Array.isArray((value as DiagnosisReport).checks);
 }

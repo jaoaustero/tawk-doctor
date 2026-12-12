@@ -1,4 +1,4 @@
-import type { RuleContext, Snapshot, SurfaceSnapshot, SettingsResult } from '@/src/diagnosis/types';
+import type { RuleContext, Snapshot, SettingsResult, SurfaceSnapshot, WidgetSettings } from '@/src/diagnosis/types';
 import type { TimelineEvent } from '@/src/types';
 
 /**
@@ -17,7 +17,26 @@ export function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
 		apiPresent: false,
 		autoStart: null,
 		isMobile: false,
+		agentStatus: null,
+		prototypeVersion: null,
+		arrayToJsonPatched: false,
 		surfaces: [],
+		...overrides,
+	};
+}
+
+/**
+ * Builds widget settings with no schedule and no consent config, with overrides for one test.
+ *
+ * @param overrides - Fields to replace.
+ * @returns A settings fixture.
+ */
+export function makeSettings(overrides: Partial<WidgetSettings> = {}): WidgetSettings {
+	return {
+		settingsVersion: '1',
+		visibility: { all: {}, desktop: {}, mobile: {} },
+		scheduler: { enabled: false, slots: [] },
+		consentConfigured: false,
 		...overrides,
 	};
 }

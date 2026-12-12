@@ -41,5 +41,5 @@ export async function diagnoseTab(tabId: number): Promise<DiagnosisReport> {
 
 	const ctx = { snapshot, events, settings };
 
-	return { generatedAt, url, findings: runRules(ctx), checks: buildChecks(ctx) };
+	return { generatedAt, url, findings: runRules(ctx), checks: buildChecks(ctx), snapshot, settings };
 }

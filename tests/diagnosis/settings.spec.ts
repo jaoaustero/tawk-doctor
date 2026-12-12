@@ -29,6 +29,30 @@ describe('parseSettings', () => {
 	});
 });
 
+describe('parseSettings schedule and consent', () => {
+	it('Should convert object-form schedule times from milliseconds to minutes', () => {
+		const body = {
+			data: {
+				settingsVersion: 1,
+				visibility: { all: {}, desktop: {}, mobile: {} },
+				scheduler: {
+					enabled: true,
+					config: { schedule: { '1': { start: 9 * 3600000, end: 17 * 3600000 } } },
+				},
+			},
+		};
+
+		expect(parseSettings(body)?.scheduler).toEqual({ enabled: true, slots: [{ day: 1, start: 540, end: 1020 }] });
+	});
+
+	it('Should report consent configured only when the consent object has keys', () => {
+		const base = { settingsVersion: 1, visibility: { all: {}, desktop: {}, mobile: {} } };
+
+		expect(parseSettings({ data: { ...base, consent: {} } })?.consentConfigured).toBe(false);
+		expect(parseSettings({ data: { ...base, consent: { gdpr: true } } })?.consentConfigured).toBe(true);
+	});
+});
+
 describe('fetchWidgetSettings', () => {
 	it('Should send the property and widget ids as query parameters', async () => {
 		const fetchStub = vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(validBody))));

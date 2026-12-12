@@ -26,7 +26,17 @@ export interface Snapshot {
 	apiPresent: boolean;
 	autoStart: boolean | null;
 	isMobile: boolean;
+	agentStatus: string | null;
+	prototypeVersion: string | null;
+	arrayToJsonPatched: boolean;
 	surfaces: SurfaceSnapshot[];
+}
+
+/** One weekly schedule slot, with start and end in minutes from midnight. */
+export interface ScheduleSlot {
+	day: number;
+	start: number;
+	end: number;
 }
 
 /** Visibility rule for one device class, from widget settings. */
@@ -44,6 +54,8 @@ export interface WidgetSettings {
 		desktop: VisibilityRule;
 		mobile: VisibilityRule;
 	};
+	scheduler: { enabled: boolean; slots: ScheduleSlot[] };
+	consentConfigured: boolean;
 }
 
 /** Outcome of loading widget settings. */
@@ -85,5 +97,7 @@ export interface DiagnosisReport {
 	url: string;
 	findings: Finding[];
 	checks: Check[];
+	snapshot?: Snapshot;
+	settings?: SettingsResult;
 	error?: string;
 }

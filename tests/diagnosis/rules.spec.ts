@@ -4,18 +4,15 @@ import { hiddenByVisibility } from '@/src/diagnosis/rules/hidden-by-visibility';
 import { scriptBlocked } from '@/src/diagnosis/rules/script-blocked';
 import { settingsRequestFailed } from '@/src/diagnosis/rules/settings-request-failed';
 import { socketFailed } from '@/src/diagnosis/rules/socket-failed';
-import { makeContext, makeEvent, makeSnapshot, makeSurface } from '@/tests/diagnosis/fixtures';
+import type { WidgetSettings } from '@/src/diagnosis/types';
+import { makeContext, makeEvent, makeSettings, makeSnapshot, makeSurface } from '@/tests/diagnosis/fixtures';
 
-const settingsOk = (show: { desktop?: boolean; mobile?: boolean }) => ({
+const settingsOk = (show: { desktop?: boolean; mobile?: boolean }, extra: Partial<WidgetSettings> = {}) => ({
 	status: 'ok' as const,
-	settings: {
-		settingsVersion: '1',
-		visibility: {
-			all: {},
-			desktop: { show: show.desktop },
-			mobile: { show: show.mobile },
-		},
-	},
+	settings: makeSettings({
+		visibility: { all: {}, desktop: { show: show.desktop }, mobile: { show: show.mobile } },
+		...extra,
+	}),
 });
 
 describe('embedMissing', () => {

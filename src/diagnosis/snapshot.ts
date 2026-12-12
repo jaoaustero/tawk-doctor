@@ -11,6 +11,19 @@ export function collectSnapshot(): Snapshot {
 	const api = (window as unknown as Record<string, unknown>).Tawk_API as Record<string, unknown> | undefined;
 	const accountKey = (window as unknown as Record<string, unknown>).$_Tawk_AccountKey;
 	const widgetId = (window as unknown as Record<string, unknown>).$_Tawk_WidgetId;
+	const prototype = (window as unknown as Record<string, unknown>).Prototype as { Version?: unknown } | undefined;
+
+	/**
+	 * Reads the agent status the widget reports through the public getStatus() API.
+	 *
+	 * @returns The status string, or null when the API is missing or returns nothing.
+	 */
+	const readAgentStatus = (): string | null => {
+		const getStatus = api?.getStatus;
+		const status = typeof getStatus === 'function' ? (getStatus as () => unknown)() : undefined;
+
+		return typeof status === 'string' ? status : null;
+	};
 
 	/**
 	 * Describes an element for evidence output.
@@ -86,6 +99,9 @@ export function collectSnapshot(): Snapshot {
 		apiPresent: api !== undefined,
 		autoStart: typeof api?.autoStart === 'boolean' ? api.autoStart : null,
 		isMobile: /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),
+		agentStatus: readAgentStatus(),
+		prototypeVersion: typeof prototype?.Version === 'string' ? prototype.Version : null,
+		arrayToJsonPatched: (Array.prototype as unknown as Record<string, unknown>).toJSON !== undefined,
 		surfaces,
 	};
 }
