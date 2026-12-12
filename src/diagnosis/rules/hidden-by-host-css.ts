@@ -1,7 +1,7 @@
 import type { Finding, Rule } from '@/src/diagnosis/types';
 
 /**
- * Reports widget surfaces hidden or covered by the host page's CSS. Hiding set by the widget itself is ignored.
+ * Reports surfaces hidden or covered by the page's CSS, ignoring the widget's own hiding.
  *
  * @param ctx - Rule context.
  * @returns Findings for each hidden or covered surface.
