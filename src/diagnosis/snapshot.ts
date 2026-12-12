@@ -1,7 +1,7 @@
 import type { HideReason, Snapshot, SurfaceSnapshot } from '@/src/diagnosis/types';
 
 /**
- * Captures the widget state of the page. Runs in the page via chrome.scripting; keep it self-contained.
+ * Captures widget state in the page. Runs via chrome.scripting, so keep it self-contained.
  *
  * @returns Serializable snapshot of the loader, mount points and their styles.
  */
