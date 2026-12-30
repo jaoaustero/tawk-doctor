@@ -1,6 +1,13 @@
 import type { ScheduleSlot, SettingsResult, VisibilityRule, WidgetSettings } from '@/src/diagnosis/types';
+import { NO_ANSWER } from '@/src/event-log';
+import { pickServerError } from '@/src/server-error';
+import { ENVIRONMENTS, type TawkEnvironment } from '@/src/tawk-hosts';
 
-const VISITOR_API_BASE = 'https://va.tawk.to';
+/** Longest wait for the settings, so a network that drops the request does not stall the check. */
+const TIMEOUT_MS = 8_000;
+
+/** Per-state widget content. Long, and never the reason a widget is missing, so it is left out. */
+const EXCLUDED_STATES = ['online', 'offline', 'away', 'prechat'];
 
 /**
  * Checks whether a value is a plain object.
@@ -68,68 +75,158 @@ function toSchedule(scheduler: unknown): { enabled: boolean; slots: ScheduleSlot
 	return { enabled, slots };
 }
 
+/** One top-level block of the settings response, flattened for display. */
+export interface SettingsGroup {
+	name: string;
+	/** Dotted path and value of every field, empty for a block with no fields. */
+	rows: [path: string, value: string][];
+}
+
 /**
  * Parses the widget-settings response body.
  *
- * @param body - Parsed JSON body, which wraps the settings in `data`.
+ * @param body - Parsed JSON body, with the version in `data` and the widget's own settings in `data.widget`.
  * @returns Settings the rules need, or null when the body has an unexpected shape.
  */
 export function parseSettings(body: unknown): WidgetSettings | null {
-	if (!isRecord(body) || !isRecord(body.data)) return null;
+	if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.widget)) return null;
 
-	const data = body.data;
-	const visibility = data.visibility;
+	const { settingsVersion, widget } = body.data;
+	const { visibility, scheduler, consent } = widget;
 
-	if (
-		!isRecord(visibility) ||
-		(typeof data.settingsVersion !== 'string' && typeof data.settingsVersion !== 'number')
-	) {
+	if (!isRecord(visibility) || (typeof settingsVersion !== 'string' && typeof settingsVersion !== 'number')) {
 		return null;
 	}
 
 	return {
-		settingsVersion: String(data.settingsVersion),
+		settingsVersion: String(settingsVersion),
 		visibility: {
 			all: toVisibilityRule(visibility.all),
 			desktop: toVisibilityRule(visibility.desktop),
 			mobile: toVisibilityRule(visibility.mobile),
 		},
-		scheduler: toSchedule(data.scheduler),
-		consentConfigured: isRecord(data.consent) && Object.keys(data.consent).length > 0,
+		scheduler: toSchedule(scheduler),
+		consentConfigured: isRecord(consent) && Object.keys(consent).length > 0,
 	};
+}
+
+/**
+ * Puts the settings that decide whether the widget shows into words.
+ *
+ * @param settings - Parsed settings.
+ * @returns Label and value of each setting.
+ */
+export function describeSettings(settings: WidgetSettings): [label: string, value: string][] {
+	const { visibility, scheduler, consentConfigured, settingsVersion } = settings;
+	const describeShow = ({ show }: VisibilityRule) =>
+		show === undefined ? 'Not set'
+		: show ? 'Shown'
+		: 'Hidden';
+	const slots = `${scheduler.slots.length} time slot${scheduler.slots.length === 1 ? '' : 's'}`;
+
+	return [
+		['On desktop', describeShow(visibility.desktop)],
+		['On mobile', describeShow(visibility.mobile)],
+		['While offline', visibility.all.showWhenOffline ? 'Shown' : 'Hidden'],
+		['Schedule', scheduler.enabled ? `On, ${slots}` : 'Off'],
+		['Consent form', consentConfigured ? 'Set up' : 'Not set up'],
+		['Settings version', settingsVersion],
+	];
+}
+
+/**
+ * Takes the settings out of the response body, without the online, offline, away and prechat states.
+ *
+ * @param body - Parsed JSON body.
+ * @returns A copy of `data`, or an empty object when the body has an unexpected shape.
+ */
+export function omitStates(body: unknown): Record<string, unknown> {
+	if (!isRecord(body) || !isRecord(body.data)) return {};
+
+	const { data } = body;
+
+	if (!isRecord(data.widget) || !isRecord(data.widget.states)) return data;
+
+	const { states, ...widget } = data.widget;
+	const kept = Object.entries(states).filter(([name]) => !EXCLUDED_STATES.includes(name));
+
+	return { ...data, widget: kept.length > 0 ? { ...widget, states: Object.fromEntries(kept) } : widget };
+}
+
+/**
+ * Lists every value below a settings value with its dotted path.
+ *
+ * @param value - Object, array or primitive to walk.
+ * @param path - Path of the value inside its group.
+ * @returns Path and text of each value. Empty objects and arrays have none.
+ */
+function flatten(value: unknown, path = ''): [string, string][] {
+	if (typeof value !== 'object' || value === null) return [[path, String(value)]];
+
+	return Object.entries(value).flatMap(([key, child]) => flatten(child, path ? `${path}.${key}` : key));
+}
+
+/**
+ * Groups the settings by block for display. The widget's own blocks come first, beside the ones of the property.
+ *
+ * @param response - Settings returned by {@link omitStates}.
+ * @returns One group per block, with single values collected under `general`.
+ */
+export function groupSettings(response: Record<string, unknown>): SettingsGroup[] {
+	const { widget, ...rest } = response;
+	const blocks = [...Object.entries(isRecord(widget) ? widget : {}), ...Object.entries(rest)];
+	const isBlock = ([, value]: [string, unknown]) => typeof value === 'object' && value !== null;
+
+	return [
+		{ name: 'general', rows: flatten(Object.fromEntries(blocks.filter((block) => !isBlock(block)))) },
+		...blocks.filter(isBlock).map(([name, value]) => ({ name, rows: flatten(value) })),
+	];
 }
 
 /**
  * Loads widget settings the same way the widget does, without creating a visitor session.
  *
+ * @param environment - Environment to ask.
  * @param propertyId - Tawk property (account) id.
  * @param widgetId - Tawk widget id.
  * @param fetchImpl - Fetch implementation, injectable for tests.
  * @returns Settings, or the error that stopped the request.
  */
 export async function fetchWidgetSettings(
+	environment: TawkEnvironment,
 	propertyId: string,
 	widgetId: string,
 	fetchImpl: typeof fetch = fetch,
 ): Promise<SettingsResult> {
-	const url = new URL('/v1/widget-settings', VISITOR_API_BASE);
+	const url = new URL('/v1/widget-settings', ENVIRONMENTS[environment].visitorApi);
 
 	url.searchParams.set('propertyId', propertyId);
 	url.searchParams.set('widgetId', widgetId);
 
 	try {
-		const response = await fetchImpl(url.toString());
+		const response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+		const body = (await response.json().catch(() => null)) as unknown;
+		const serverError = pickServerError(body);
 
-		if (!response.ok) {
-			return { status: 'error', error: `HTTP ${response.status}`, httpStatus: response.status };
+		if (!response.ok || serverError) {
+			const reason = [response.ok ? null : `HTTP ${response.status}`, serverError?.text]
+				.filter(Boolean)
+				.join(', ');
+			const isClientError = response.status >= 400 && response.status < 500;
+
+			return { status: 'error', reason, refused: serverError ? serverError.reason === 'refused' : isClientError };
 		}
 
-		const settings = parseSettings((await response.json()) as unknown);
+		const settings = parseSettings(body);
 
-		if (!settings) return { status: 'error', error: 'Unexpected settings response' };
+		if (!settings) return { status: 'error', reason: 'Unexpected settings response', refused: false };
 
-		return { status: 'ok', settings };
+		return { status: 'ok', settings, response: omitStates(body) };
 	} catch (error) {
-		return { status: 'error', error: error instanceof Error ? error.message : String(error) };
+		if (error instanceof DOMException && error.name === 'TimeoutError') {
+			return { status: 'error', reason: NO_ANSWER, refused: false };
+		}
+
+		return { status: 'error', reason: error instanceof Error ? error.message : String(error), refused: false };
 	}
 }

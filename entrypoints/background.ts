@@ -1,72 +1,46 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { diagnoseTab } from '@/src/diagnosis/diagnose';
-import { clearTimeline, recordEvent } from '@/src/event-store';
-import { isTawkUrl } from '@/src/tawk-hosts';
-import { isDiagnoseRequest, isPageEventMessage, type TimelineEvent } from '@/src/types';
-
-const TAWK_URL_FILTERS = ['*://*.tawk.to/*', '*://*.tawk.link/*', '*://*.tawkto.link/*'];
-
-/**
- * Builds a timeline event with a fresh id and the current time.
- *
- * @param tabId - Tab the event belongs to.
- * @param fields - Event fields without id, tab id and time.
- * @returns The complete timeline event.
- */
-function buildEvent(tabId: number, fields: Omit<TimelineEvent, 'id' | 'tabId' | 'time'>): TimelineEvent {
-	return { ...fields, id: crypto.randomUUID(), tabId, time: Date.now() };
-}
+import { createEvent } from '@/src/event-log';
+import { clearTab, recordEvent, saveReport } from '@/src/event-store';
+import { watchNetwork } from '@/src/network-log';
+import { isClearRequest, isDiagnoseRequest, isPageEventMessage } from '@/src/types';
 
 export default defineBackground(() => {
 	void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
-	chrome.webRequest.onCompleted.addListener(
-		(details) => {
-			if (details.tabId < 0 || !isTawkUrl(details.url)) return;
+	watchNetwork();
 
-			void recordEvent(
-				buildEvent(details.tabId, {
-					source: 'network',
-					kind: details.type,
-					url: details.url,
-					status: details.statusCode,
-				}),
-			);
-		},
-		{ urls: TAWK_URL_FILTERS },
-	);
+	chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+		if (isPageEventMessage(message)) {
+			if (sender.tab?.id !== undefined) void recordEvent(createEvent(sender.tab.id, message.event));
 
-	chrome.webRequest.onErrorOccurred.addListener(
-		(details) => {
-			if (details.tabId < 0 || !isTawkUrl(details.url)) return;
+			return;
+		}
 
-			void recordEvent(
-				buildEvent(details.tabId, {
-					source: 'network',
-					kind: details.type,
-					url: details.url,
-					detail: details.error,
-				}),
-			);
-		},
-		{ urls: TAWK_URL_FILTERS },
-	);
+		if (isClearRequest(message)) {
+			void clearTab(message.tabId).finally(() => sendResponse());
 
-	chrome.runtime.onMessage.addListener((message: unknown, sender) => {
-		if (!isPageEventMessage(message) || sender.tab?.id === undefined) return;
+			return true;
+		}
 
-		void recordEvent(buildEvent(sender.tab.id, message.event));
+		if (isDiagnoseRequest(message)) {
+			void diagnoseTab(message)
+				.then((report) => report && saveReport(message.tabId, report))
+				.finally(() => sendResponse());
+
+			return true;
+		}
 	});
 
-	chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-		if (!isDiagnoseRequest(message)) return;
-
-		void diagnoseTab(message.tabId).then(sendResponse);
-
-		return true;
+	// Fires for reloads too, before the new page requests anything. In-page navigation keeps the widget, so it is ignored.
+	chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
+		if (frameId === 0) void clearTab(tabId);
 	});
 
-	chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-		if (changeInfo.url !== undefined) void clearTimeline(tabId);
+	// A page that does not open shows an error page without a commit. An aborted navigation leaves the old page in place.
+	chrome.webNavigation.onErrorOccurred.addListener(({ tabId, frameId, error }) => {
+		if (frameId === 0 && error !== 'net::ERR_ABORTED') void clearTab(tabId);
 	});
+
+	chrome.tabs.onRemoved.addListener((tabId) => void clearTab(tabId));
 });

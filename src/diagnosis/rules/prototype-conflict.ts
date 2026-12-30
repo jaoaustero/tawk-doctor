@@ -19,7 +19,6 @@ export const prototypeConflict: Rule = ({ snapshot }) => {
 			title: 'Old Prototype.js on the page may break the widget',
 			why: 'Prototype.js below 1.7 patches Array.toJSON, which changes how the widget serializes data.',
 			evidence: [`Prototype.Version: ${version}`],
-			kbTags: ['compatibility'],
 		},
 	];
 };

@@ -1,42 +1,73 @@
+import { useState } from 'react';
+import Segmented from '@/entrypoints/sidepanel/Segmented';
+import { eventLabel, eventOutcome, isProblemEvent, isSocketEvent } from '@/src/event-log';
 import type { TimelineEvent } from '@/src/types';
 
-/**
- * Formats a timestamp as a local clock time.
- *
- * @param time - Epoch milliseconds.
- * @returns Time as HH:MM:SS.
- */
-function formatTime(time: number): string {
-	return new Date(time).toLocaleTimeString([], { hour12: false });
-}
+type Filter = 'all' | 'http' | 'socket' | 'problems';
+
+const FILTERS: Record<Filter, { label: string; matches: (event: TimelineEvent) => boolean }> = {
+	all: { label: 'All', matches: () => true },
+	http: { label: 'HTTP', matches: (event) => event.source === 'network' && !isSocketEvent(event) },
+	socket: { label: 'Socket', matches: isSocketEvent },
+	problems: { label: 'Problems', matches: isProblemEvent },
+};
 
 /**
- * Renders the captured Tawk events for the active tab.
+ * Lists the captured Tawk calls of a tab, timed from the first one.
  *
  * @param props.events - Events, oldest first.
- * @returns The timeline list.
+ * @returns The timeline view.
  */
 export default function Timeline({ events }: { events: TimelineEvent[] }) {
+	const [filter, setFilter] = useState<Filter>('all');
+
 	if (events.length === 0) {
-		return <p className='text-slate-500'>No Tawk events captured for this tab yet.</p>;
+		return <p className='text-muted'>No Tawk calls yet. Run diagnosis to reload the page and capture them.</p>;
 	}
 
+	const shown = events.filter(FILTERS[filter].matches);
+
 	return (
-		<ol className='flex flex-col gap-2'>
-			{events.map((event) => (
-				<li
-					key={event.id}
-					className='rounded border border-slate-200 p-2'>
-					<div className='flex items-center gap-2 text-xs text-slate-500'>
-						<time dateTime={new Date(event.time).toISOString()}>{formatTime(event.time)}</time>
-						<span className='rounded bg-slate-100 px-1.5 py-0.5 uppercase'>{event.source}</span>
-						<span className='font-medium text-slate-800'>{event.kind}</span>
-						{event.status !== undefined && <span>HTTP {event.status}</span>}
-					</div>
-					{event.url && <p className='mt-1 break-all text-xs'>{event.url}</p>}
-					{event.detail && <p className='mt-1 break-words text-xs text-slate-600'>{event.detail}</p>}
-				</li>
-			))}
-		</ol>
+		<div className='flex flex-col gap-4'>
+			<Segmented
+				legend='Calls to show'
+				options={(Object.keys(FILTERS) as Filter[]).map((value) => ({
+					value,
+					label: `${FILTERS[value].label} ${events.filter(FILTERS[value].matches).length}`,
+				}))}
+				value={filter}
+				onChange={setFilter}
+			/>
+
+			{shown.length === 0 && <p className='text-muted'>Nothing here for this page.</p>}
+
+			<ol className='divide-y divide-line'>
+				{shown.map((event) => {
+					const isProblem = isProblemEvent(event);
+
+					return (
+						<li
+							key={event.id}
+							className='py-2 first:pt-0'>
+							<p className='flex items-baseline gap-2'>
+								<span className='font-semibold whitespace-nowrap'>{eventLabel(event)}</span>
+								<span
+									className={`wrap-anywhere ${isProblem ? 'font-semibold text-bad' : 'text-muted'}`}>
+									{eventOutcome(event)}
+								</span>
+								<time
+									dateTime={new Date(event.time).toISOString()}
+									className='ml-auto font-mono text-xs text-muted tabular-nums'>
+									+{((event.time - events[0].time) / 1000).toFixed(2)}s
+								</time>
+							</p>
+							{event.url && (
+								<p className='mt-0.5 font-mono text-xs text-muted wrap-anywhere'>{event.url}</p>
+							)}
+						</li>
+					);
+				})}
+			</ol>
+		</div>
 	);
 }
