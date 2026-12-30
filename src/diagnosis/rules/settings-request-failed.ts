@@ -1,4 +1,4 @@
-import { SETTINGS_PATH, settingsOutcome } from '@/src/diagnosis/load-path';
+import { lastCall, SETTINGS_PATH, settingsOutcome } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 
 /**
@@ -12,9 +12,8 @@ export const settingsRequestFailed: Rule = ({ events, settings }) => {
 
 	if (outcome.status !== 'fail') return [];
 
-	const isRefused =
-		(settings.status === 'error' && settings.refused) ||
-		events.some((event) => event.kind === 'request-refused' && event.url?.includes(SETTINGS_PATH));
+	const last = lastCall(events, SETTINGS_PATH);
+	const isRefused = last?.kind === 'request-refused' || last?.status === 400 || last?.status === 404;
 
 	return [
 		{

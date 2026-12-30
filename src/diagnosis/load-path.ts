@@ -1,7 +1,7 @@
 import type { Outcome, SettingsResult, Severity, Snapshot, StageCheck } from '@/src/diagnosis/types';
-import { failedRequests, isFailedRequest, isSocketEvent } from '@/src/event-log';
+import { failedRequests, isCancelled, isFailedRequest, isSocketEvent } from '@/src/event-log';
 import { latestSessionFlags } from '@/src/session-flags';
-import { isMainScript, parseEmbedUrl } from '@/src/tawk-hosts';
+import { ENVIRONMENTS, isMainScript, parseEmbedUrl, type TawkEnvironment } from '@/src/tawk-hosts';
 import type { TimelineEvent } from '@/src/types';
 
 /** Steps the widget goes through before a visitor can see it, in order. */
@@ -52,6 +52,8 @@ export type FindingId = keyof typeof FINDING_STAGES;
 /** What is known about a page. The snapshot and settings are missing while the page is still loading. */
 export interface LoadPathInput {
 	events: TimelineEvent[];
+	/** Environment under test. */
+	environment?: TawkEnvironment;
 	snapshot?: Snapshot;
 	settings?: SettingsResult;
 }
@@ -60,6 +62,9 @@ const UNKNOWN: Outcome = { status: 'unknown', detail: '' };
 
 /** API path of the settings request. */
 export const SETTINGS_PATH = '/v1/widget-settings';
+
+/** API path of the request that starts a visitor session. */
+export const SESSION_PATH = '/v1/session/start';
 
 /** What Tawk answered, as read by the page hook. Counts more than the HTTP status, since an error can come with a 200. */
 const ANSWER_KINDS = ['settings-loaded', 'session-start', 'server-error', 'request-refused'];
@@ -95,15 +100,27 @@ export function severityOf(snapshot: Snapshot): Severity {
 }
 
 /**
- * Reads the outcome of the last request to a path, since the widget retries failed ones.
+ * Finds the event that tells how the last request to a path went, since the widget retries failed ones.
+ *
+ * @param events - Captured events, oldest first.
+ * @param path - Path to look for.
+ * @returns The event, or undefined when no request was captured or the page cancelled them all.
+ */
+export function lastCall(events: TimelineEvent[], path: string): TimelineEvent | undefined {
+	const calls = events.filter((event) => event.url?.includes(path) && !isCancelled(event));
+
+	return calls.findLast((event) => ANSWER_KINDS.includes(event.kind)) ?? calls.at(-1);
+}
+
+/**
+ * Reads the outcome of the last request to a path.
  *
  * @param events - Captured events, oldest first.
  * @param path - Path to look for.
  * @returns Pass or fail with its reason, or unknown when no request was captured.
  */
 function requestOutcome(events: TimelineEvent[], path: string): Outcome {
-	const calls = events.filter((event) => event.url?.includes(path));
-	const last = calls.findLast((event) => ANSWER_KINDS.includes(event.kind)) ?? calls.at(-1);
+	const last = lastCall(events, path);
 
 	if (!last) return UNKNOWN;
 	if (last.kind === 'server-error' || last.kind === 'request-refused') {
@@ -115,21 +132,17 @@ function requestOutcome(events: TimelineEvent[], path: string): Outcome {
 }
 
 /**
- * Tells whether the widget got its settings. Its own request decides. The settings loaded by the check only fill in
- * when the widget never asked.
+ * Tells whether the widget got its settings.
  *
- * @param input - Captured events and the settings loaded by the check.
+ * @param input - Captured events and the settings found in them.
  * @returns The outcome of the settings step.
  */
 export function settingsOutcome({ events, settings }: LoadPathInput): Outcome {
 	const request = requestOutcome(events, SETTINGS_PATH);
 
-	if (settings?.status === 'ok' && request.status !== 'fail') {
-		return { status: 'pass', detail: `Version ${settings.settings.settingsVersion}` };
-	}
-	if (request.status !== 'unknown' || !settings || settings.status === 'ok') return request;
+	if (request.status !== 'pass' || settings?.status !== 'ok') return request;
 
-	return { status: settings.status === 'error' ? 'fail' : 'unknown', detail: settings.reason };
+	return { status: 'pass', detail: `Version ${settings.settings.settingsVersion}` };
 }
 
 /**
@@ -140,18 +153,19 @@ export function settingsOutcome({ events, settings }: LoadPathInput): Outcome {
  * @returns The outcome of the connection step.
  */
 export function connectionOutcome({ events, snapshot }: LoadPathInput): Outcome {
+	if (snapshot?.connected) return { status: 'pass', detail: 'Connected' };
 	if (events.some((event) => event.kind === 'visitor-banned' || event.kind === 'property-disabled')) {
 		return { status: 'fail', detail: 'Ended by Tawk' };
 	}
-	if (snapshot?.connected) return { status: 'pass', detail: 'Connected' };
 
-	const last = events.findLast(isSocketEvent);
+	const attempts = events.filter((event) => isSocketEvent(event) && !isCancelled(event));
+	const last = attempts.at(-1);
 
 	if (!last) return UNKNOWN;
 	if (last.kind === 'socket-open') return { status: 'pass', detail: snapshot ? 'Opened, not ready' : 'Connected' };
 	if (last.kind === 'socket-close') return { status: 'fail', detail: `Closed, ${last.detail ?? 'no code'}` };
 
-	const failures = events.filter((event) => event.kind === 'websocket').length;
+	const failures = attempts.filter((event) => event.kind === 'websocket').length;
 
 	return { status: 'fail', detail: `Failed ${failures} time${failures === 1 ? '' : 's'}` };
 }
@@ -189,11 +203,15 @@ const CHECKS: Record<StageId, (input: LoadPathInput) => Outcome> = {
 
 			return { status: 'pass', detail: status ? `Started, page is ${status}` : 'Started' };
 		}
-		if (snapshot?.autoStart === false) return { status: 'unknown', detail: 'Waiting for the page to start it' };
 
-		const request = requestOutcome(events, '/v1/session/start');
+		const request = requestOutcome(events, SESSION_PATH);
 
-		return request.status === 'pass' ? { status: 'pass', detail: 'Started' } : request;
+		if (request.status === 'pass') return { status: 'pass', detail: 'Started' };
+		if (request.status === 'unknown' && snapshot?.autoStart === false) {
+			return { status: 'unknown', detail: 'Waiting for the page to start it' };
+		}
+
+		return request;
 	},
 
 	connection: connectionOutcome,
@@ -224,14 +242,24 @@ const CHECKS: Record<StageId, (input: LoadPathInput) => Outcome> = {
  * @returns One check per step, in load order.
  */
 export function buildLoadPath(input: LoadPathInput): StageCheck[] {
+	const { environment, snapshot } = input;
 	let isBroken = false;
 
 	return (Object.keys(STAGES) as StageId[]).map((stage) => {
+		// The state of the page belongs to the other environment's widget, so it says nothing about this one.
+		if (environment && snapshot?.environment && snapshot.environment !== environment) {
+			const detail = `This page uses ${ENVIRONMENTS[snapshot.environment].label.toLowerCase()}`;
+
+			return stage === 'embed' ?
+					{ stage, status: 'fail', detail }
+				:	{ stage, status: 'unknown', detail: 'Not checked' };
+		}
+
 		const outcome = CHECKS[stage](input);
 
 		if (outcome.status === 'fail') isBroken = true;
 		if (outcome.status !== 'unknown' || outcome.detail) return { stage, ...outcome };
-		if (!input.snapshot) return { stage, status: 'unknown', detail: 'Waiting' };
+		if (!snapshot) return { stage, status: 'unknown', detail: 'Waiting' };
 
 		return { stage, status: 'unknown', detail: isBroken ? 'Not reached' : 'Nothing captured' };
 	});

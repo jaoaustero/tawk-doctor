@@ -176,7 +176,9 @@ function collectState(): WidgetState {
 		const rect = frame.getBoundingClientRect();
 		const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
 		// Tawk's own bubble and preview may overlap the launcher.
-		const root = (mount ?? frame).parentElement;
+		const owner = mount ?? frame;
+		// Directly in the body, the parent would hold everything on the page.
+		const root = owner.parentElement === document.body ? owner : owner.parentElement;
 		const isCovered = hiddenBy === null && top !== null && !root?.contains(top);
 
 		return { id, present: true, hiddenBy, coveredBy: isCovered ? describe(top) : null };
@@ -224,11 +226,12 @@ export function toIdentity({ accountKey, widgetKey, embed, loaderPresent, script
  * Reads which widget a tab carries, without changing anything in the page.
  *
  * @param tabId - Chrome tab to read.
- * @returns The page's identity. Rejects when Chrome does not allow access to the page.
+ * @param documentId - Page to read, by default the one the tab shows.
+ * @returns The page's identity. Rejects when Chrome does not allow access to the page, or the page is gone.
  */
-export async function readIdentity(tabId: number): Promise<PageIdentity> {
+export async function readIdentity(tabId: number, documentId?: string): Promise<PageIdentity> {
 	const [injection] = await chrome.scripting.executeScript({
-		target: { tabId },
+		target: { tabId, documentIds: documentId === undefined ? undefined : [documentId] },
 		world: 'MAIN',
 		func: collectIdentity,
 		args: [EMBED_URL_PATTERN],
@@ -241,15 +244,16 @@ export async function readIdentity(tabId: number): Promise<PageIdentity> {
  * Reads the full widget state of a tab. Stores and removes a test cookie to see whether the page keeps cookies.
  *
  * @param tabId - Chrome tab to read.
- * @returns The snapshot and the id of the document it describes. Rejects when Chrome does not allow access to the page.
+ * @param documentId - Page to read.
+ * @returns The snapshot. Rejects when Chrome does not allow access to the page, or the page is gone.
  */
-export async function readSnapshot(tabId: number): Promise<{ documentId: string; snapshot: Snapshot }> {
-	const identity = await readIdentity(tabId);
-	const [{ documentId, result }] = await chrome.scripting.executeScript({
-		target: { tabId },
+export async function readSnapshot(tabId: number, documentId: string): Promise<Snapshot> {
+	const identity = await readIdentity(tabId, documentId);
+	const [{ result }] = await chrome.scripting.executeScript({
+		target: { tabId, documentIds: [documentId] },
 		world: 'MAIN',
 		func: collectState,
 	});
 
-	return { documentId, snapshot: { ...identity, ...(result as WidgetState) } };
+	return { ...identity, ...(result as WidgetState) };
 }

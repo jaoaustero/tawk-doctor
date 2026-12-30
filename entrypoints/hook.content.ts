@@ -1,4 +1,5 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
+import { omitStates } from '@/src/diagnosis/settings';
 import { pickServerError } from '@/src/server-error';
 import { pickSessionFlags } from '@/src/session-flags';
 import { removalReason } from '@/src/socket-frames';
@@ -30,7 +31,8 @@ function urlOf(input: RequestInfo | URL): string {
 }
 
 /**
- * Reports what a settings or session answer says. Only the error and three session flags leave the page.
+ * Reports what a settings or session answer says: the error, the widget settings without the message texts of its
+ * states, or three session flags. The extension cannot ask for the settings itself, because Tawk answers it with 403.
  *
  * @param url - Request URL.
  * @param response - Copy of the response.
@@ -45,8 +47,11 @@ async function reportAnswer(url: string, response: Response): Promise<void> {
 		const kind = error.reason === 'failed' ? 'server-error' : 'request-refused';
 
 		post({ source: 'network', kind, url, detail: error.text });
+	} else if (!response.ok) {
+		// The request log has the status. A gateway can send JSON too, which is not an answer from Tawk.
+		return;
 	} else if (url.includes('/v1/widget-settings')) {
-		post({ source: 'network', kind: 'settings-loaded', url });
+		post({ source: 'network', kind: 'settings-loaded', url, settings: omitStates(body) });
 	} else if (flags) {
 		post({ source: 'network', kind: 'session-start', url, flags });
 	}
@@ -94,14 +99,17 @@ function hookWebSocket(): void {
 
 			if (!isTawkUrl(url)) return socket;
 
+			// A site's own class may override addEventListener, and is not ready to be called yet.
+			const listen: WebSocket['addEventListener'] = EventTarget.prototype.addEventListener.bind(socket);
+
 			// The background worker records sockets that never open, with the reason Chrome gives.
-			socket.addEventListener('open', () => {
+			listen('open', () => {
 				post({ source: 'network', kind: 'socket-open', url });
-				socket.addEventListener('close', ({ code }) =>
+				listen('close', ({ code }) =>
 					post({ source: 'network', kind: 'socket-close', url, detail: `code ${code}` }),
 				);
 			});
-			socket.addEventListener('message', (event: MessageEvent<unknown>) => {
+			listen('message', (event: MessageEvent<unknown>) => {
 				void frameText(event.data).then((text) => {
 					const reason = removalReason(text);
 
@@ -145,7 +153,12 @@ function hookErrors(): void {
 		}
 	});
 
-	window.addEventListener('securitypolicyviolation', ({ target, blockedURI, sourceFile, effectiveDirective }) => {
+	window.addEventListener('securitypolicyviolation', (event) => {
+		const { target, blockedURI, sourceFile, effectiveDirective, disposition } = event;
+
+		// A report-only policy blocks nothing.
+		if (disposition === 'report') return;
+
 		// A blocked inline script names no host, so look for the snippet in the script itself.
 		const snippet =
 			target instanceof HTMLScriptElement ? new RegExp(EMBED_URL_PATTERN).exec(target.text)?.[0] : null;

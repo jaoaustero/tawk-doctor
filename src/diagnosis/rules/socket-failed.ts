@@ -1,5 +1,6 @@
 import { connectionOutcome, isWidgetMounted } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
+import { isCancelled, isDroppedSocket } from '@/src/event-log';
 
 /** Failed connections after which the widget hides itself. */
 const HIDE_THRESHOLD = 5;
@@ -15,11 +16,15 @@ export const socketFailed: Rule = ({ events, snapshot }) => {
 	if (connectionOutcome({ events, snapshot }).status !== 'fail') return [];
 
 	const isOpened = events.some((event) => event.kind === 'socket-open');
-	const problems = events.filter(({ kind, detail }) => {
-		return kind === 'socket-close' || (kind === 'websocket' && !detail?.includes('BLOCKED'));
+	const isEndedByTawk = events.some(({ kind }) => kind === 'visitor-banned' || kind === 'property-disabled');
+	const problems = events.filter((event) => {
+		// The widget closes its socket normally when it removes itself.
+		if (event.kind === 'socket-close') return isDroppedSocket(event) || isWidgetMounted(snapshot);
+
+		return event.kind === 'websocket' && !event.detail?.includes('BLOCKED') && !isCancelled(event);
 	});
 
-	if (problems.length === 0 || (isOpened && !isWidgetMounted(snapshot))) return [];
+	if (problems.length === 0 || isEndedByTawk) return [];
 
 	return [
 		{

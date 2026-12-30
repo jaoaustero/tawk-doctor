@@ -8,7 +8,7 @@ import type { Rule } from '@/src/diagnosis/types';
  * @returns A finding listing the blocked requests.
  */
 export const scriptBlocked: Rule = ({ events, snapshot }) => {
-	const blocked = events.filter(({ detail }) => detail?.includes('BLOCKED') && !detail.includes('BLOCKED_BY_CSP'));
+	const blocked = events.filter(({ detail }) => /^net::.*BLOCKED(?!_BY_CSP)/.test(detail ?? ''));
 
 	if (blocked.length === 0) return [];
 

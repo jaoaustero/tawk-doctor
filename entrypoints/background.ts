@@ -1,9 +1,45 @@
 import { defineBackground } from 'wxt/utils/define-background';
-import { diagnoseTab } from '@/src/diagnosis/diagnose';
+import { diagnoseTab, readPage } from '@/src/diagnosis/diagnose';
 import { createEvent } from '@/src/event-log';
 import { clearTab, recordEvent, saveReport } from '@/src/event-store';
-import { watchNetwork } from '@/src/network-log';
-import { isClearRequest, isDiagnoseRequest, isPageEventMessage } from '@/src/types';
+import { abandonRequests, watchNetwork } from '@/src/network-log';
+import { type DiagnoseRequest, isClearRequest, isDiagnoseRequest, isPageEventMessage } from '@/src/types';
+
+/** Last check started in each tab. The panel can be closed and opened again while an earlier one still runs. */
+const latestChecks = new Map<number, DiagnoseRequest>();
+
+/** Page each tab shows. A message from the page before it can arrive late. */
+const currentPages = new Map<number, string>();
+
+/**
+ * Diagnoses a tab and stores the report, unless a newer check started or another page opened meanwhile.
+ *
+ * @param request - Request from the side panel.
+ * @returns Promise that resolves once the check is done.
+ */
+async function check(request: DiagnoseRequest): Promise<void> {
+	const { tabId } = request;
+
+	latestChecks.set(tabId, request);
+
+	const diagnosis = await diagnoseTab(request);
+
+	if (!diagnosis) return;
+
+	await saveReport(tabId, diagnosis.report, async () => {
+		return latestChecks.get(tabId) === request && (await readPage(tabId))?.documentId === diagnosis.documentId;
+	});
+}
+
+/**
+ * Forgets what belongs to the page a tab showed until now.
+ *
+ * @param tabId - Chrome tab id.
+ */
+function leavePage(tabId: number): void {
+	abandonRequests(tabId);
+	void clearTab(tabId);
+}
 
 export default defineBackground(() => {
 	void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -12,7 +48,15 @@ export default defineBackground(() => {
 
 	chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
 		if (isPageEventMessage(message)) {
-			if (sender.tab?.id !== undefined) void recordEvent(createEvent(sender.tab.id, message.event));
+			const { tab, frameId, documentId } = sender;
+
+			if (tab?.id === undefined) return;
+
+			const page = currentPages.get(tab.id);
+
+			if (frameId === 0 && page !== undefined && page !== documentId) return;
+
+			void recordEvent(createEvent(tab.id, message.event));
 
 			return;
 		}
@@ -24,23 +68,28 @@ export default defineBackground(() => {
 		}
 
 		if (isDiagnoseRequest(message)) {
-			void diagnoseTab(message)
-				.then((report) => report && saveReport(message.tabId, report))
-				.finally(() => sendResponse());
+			void check(message).finally(() => sendResponse());
 
 			return true;
 		}
 	});
 
 	// Fires for reloads too, before the new page requests anything. In-page navigation keeps the widget, so it is ignored.
-	chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
-		if (frameId === 0) void clearTab(tabId);
+	chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, documentId }) => {
+		if (frameId !== 0) return;
+
+		currentPages.set(tabId, documentId);
+		leavePage(tabId);
 	});
 
 	// A page that does not open shows an error page without a commit. An aborted navigation leaves the old page in place.
 	chrome.webNavigation.onErrorOccurred.addListener(({ tabId, frameId, error }) => {
-		if (frameId === 0 && error !== 'net::ERR_ABORTED') void clearTab(tabId);
+		if (frameId === 0 && error !== 'net::ERR_ABORTED') leavePage(tabId);
 	});
 
-	chrome.tabs.onRemoved.addListener((tabId) => void clearTab(tabId));
+	chrome.tabs.onRemoved.addListener((tabId) => {
+		latestChecks.delete(tabId);
+		currentPages.delete(tabId);
+		leavePage(tabId);
+	});
 });

@@ -1,4 +1,4 @@
-import { isWidgetVisible } from '@/src/diagnosis/load-path';
+import { isWidgetVisible, SESSION_PATH } from '@/src/diagnosis/load-path';
 import type { Finding, Rule } from '@/src/diagnosis/types';
 
 /**
@@ -7,7 +7,7 @@ import type { Finding, Rule } from '@/src/diagnosis/types';
  * @param ctx - Rule context.
  * @returns Findings for visibility settings and the autoStart option of the JavaScript API.
  */
-export const hiddenByVisibility: Rule = ({ snapshot, settings }) => {
+export const hiddenByVisibility: Rule = ({ events, snapshot, settings }) => {
 	const findings: Finding[] = [];
 	const device = snapshot.isMobile ? 'mobile' : 'desktop';
 
@@ -23,7 +23,10 @@ export const hiddenByVisibility: Rule = ({ snapshot, settings }) => {
 		});
 	}
 
-	if (snapshot.autoStart === false) {
+	// The option stays false after the site starts the widget itself.
+	const isStarted = snapshot.connected || events.some((event) => event.url?.includes(SESSION_PATH));
+
+	if (snapshot.autoStart === false && !isStarted) {
 		findings.push({
 			id: 'auto-start-off',
 			severity: 'error',

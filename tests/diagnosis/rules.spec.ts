@@ -9,6 +9,7 @@ import { scriptBlocked } from '@/src/diagnosis/rules/script-blocked';
 import { settingsRequestFailed } from '@/src/diagnosis/rules/settings-request-failed';
 import { runRules } from '@/src/diagnosis/run';
 import { NO_ANSWER } from '@/src/event-log';
+import type { TimelineEvent } from '@/src/types';
 import {
 	HIDDEN_BY_WIDGET,
 	makeContext,
@@ -98,26 +99,20 @@ describe('settingsRequestFailed', () => {
 	const url = 'https://va.tawk.to/v1/widget-settings?propertyId=property-1';
 
 	it('Should tell a refused id from a service that failed', () => {
-		const refused = { status: 'error' as const, reason: 'HTTP 404', refused: true };
-		const failed = { status: 'error' as const, reason: 'Failed to fetch', refused: false };
+		const whyFor = (fields: Partial<TimelineEvent>) =>
+			settingsRequestFailed(makeContext({ events: [makeEvent({ url, ...fields })] }))[0].why;
 
-		expect(settingsRequestFailed(makeContext({ settings: refused }))[0].why).toContain('turned down');
-		expect(settingsRequestFailed(makeContext({ settings: failed }))[0].why).toContain('did not answer');
-	});
-
-	it('Should trust the request of the widget over the one of the check', () => {
-		const failedForWidget = [makeEvent({ kind: 'xmlhttprequest', url, detail: NO_ANSWER })];
-		const failedForCheck = { status: 'error' as const, reason: 'Failed to fetch', refused: false };
-		const loaded = [makeEvent({ kind: 'settings-loaded', url })];
-
-		expect(
-			settingsRequestFailed(makeContext({ events: failedForWidget, settings: makeSettings() }))[0].evidence,
-		).toEqual(['widget-settings: No answer']);
-		expect(settingsRequestFailed(makeContext({ events: loaded, settings: failedForCheck }))).toEqual([]);
+		expect(whyFor({ kind: 'request-refused', detail: 'NotFoundError' })).toContain('turned down');
+		expect(whyFor({ status: 404 })).toContain('turned down');
+		expect(whyFor({ status: 429 })).toContain('did not answer');
+		expect(whyFor({ detail: NO_ANSWER })).toContain('did not answer');
 	});
 
 	it('Should return nothing when settings loaded', () => {
-		expect(settingsRequestFailed(makeContext({ settings: makeSettings() }))).toEqual([]);
+		const events = [makeEvent({ kind: 'settings-loaded', url })];
+
+		expect(settingsRequestFailed(makeContext({ events, settings: makeSettings() }))).toEqual([]);
+		expect(settingsRequestFailed(makeContext())).toEqual([]);
 	});
 });
 
@@ -203,6 +198,12 @@ describe('hiddenByHostCss', () => {
 });
 
 describe('runRules', () => {
+	it('Should report only the mismatch on a page of the other environment', () => {
+		const snapshot = makeSnapshot({ environment: 'staging', autoStart: false, cookies: 'blocked-by-page' });
+
+		expect(runRules(makeContext({ snapshot })).map(({ id }) => id)).toEqual(['environment-mismatch']);
+	});
+
 	it('Should return nothing for a page with a working widget', () => {
 		const snapshot = makeSnapshot({ connected: true, agentStatus: 'online', surfaces: [makeSurface()] });
 		const events = [makeEvent({ status: 200 }), makeEvent({ kind: 'socket-open' })];

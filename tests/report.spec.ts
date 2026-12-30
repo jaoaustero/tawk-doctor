@@ -69,9 +69,11 @@ describe('buildMarkdownReport', () => {
 	});
 
 	it('Should say when settings were not loaded', () => {
-		const settings = { status: 'skipped' as const, reason: 'No property and widget id' };
+		const settings = { status: 'missing' as const, reason: 'Unexpected settings response' };
 
-		expect(buildMarkdownReport(makeReport({ settings }), [])).toContain('- Not loaded: No property and widget id');
+		expect(buildMarkdownReport(makeReport({ settings }), [])).toContain(
+			'- Not loaded: Unexpected settings response',
+		);
 	});
 
 	it('Should explain a page that could not be checked', () => {

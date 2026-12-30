@@ -66,14 +66,18 @@ export function recordEvent(event: TimelineEvent): Promise<void> {
 }
 
 /**
- * Stores a tab's diagnosis, replacing the previous one.
+ * Stores a tab's diagnosis, replacing the previous one. Checked as part of the write, because another page can open
+ * while the write waits for its turn.
  *
  * @param tabId - Chrome tab id.
  * @param report - Report to store.
+ * @param isCurrent - Tells whether the report still belongs to what the tab shows.
  * @returns Promise that resolves once the write finishes.
  */
-export function saveReport(tabId: number, report: DiagnosisReport): Promise<void> {
-	return enqueue(() => chrome.storage.session.set({ [reportKey(tabId)]: report }));
+export function saveReport(tabId: number, report: DiagnosisReport, isCurrent: () => Promise<boolean>): Promise<void> {
+	return enqueue(async () => {
+		if (await isCurrent()) await chrome.storage.session.set({ [reportKey(tabId)]: report });
+	});
 }
 
 /**

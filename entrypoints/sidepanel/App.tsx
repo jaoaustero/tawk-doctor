@@ -70,10 +70,7 @@ export default function App() {
 	const [shareState, share] = useCopy();
 
 	// The page decides the environment until the user picks one for this site.
-	const environment =
-		choice?.siteKey === siteKey ?
-			choice.environment
-		:	(pageIdentity?.environment ?? choice?.environment ?? 'production');
+	const environment = choice?.siteKey === siteKey ? choice.environment : (pageIdentity?.environment ?? 'production');
 	const events = eventsForEnvironment(capturedEvents, environment);
 	const report = lastReport?.environment === environment ? lastReport : undefined;
 	const results = report && !('error' in report) ? report : undefined;
@@ -101,7 +98,9 @@ export default function App() {
 	const shareReport = () => {
 		if (!report) return;
 
-		const markdown = buildMarkdownReport(report, events);
+		// Calls made after the check would contradict its findings.
+		const checkedEvents = events.filter((event) => event.time <= report.generatedAt);
+		const markdown = buildMarkdownReport(report, checkedEvents);
 
 		share(markdown, markdownToHtml(markdown));
 	};
@@ -202,7 +201,7 @@ export default function App() {
 					<button
 						type='button'
 						onClick={() => run(environment)}
-						disabled={isRunning}
+						disabled={isRunning || !tab}
 						className='flex-1 rounded-lg bg-action px-4 py-2 text-base font-semibold text-white hover:bg-action-strong disabled:opacity-60'>
 						{isRunning ? 'Checking…' : 'Run diagnosis'}
 					</button>

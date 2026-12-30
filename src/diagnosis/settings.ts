@@ -1,10 +1,5 @@
 import type { ScheduleSlot, SettingsResult, VisibilityRule, WidgetSettings } from '@/src/diagnosis/types';
-import { NO_ANSWER } from '@/src/event-log';
-import { pickServerError } from '@/src/server-error';
-import { ENVIRONMENTS, type TawkEnvironment } from '@/src/tawk-hosts';
-
-/** Longest wait for the settings, so a network that drops the request does not stall the check. */
-const TIMEOUT_MS = 8_000;
+import type { TimelineEvent } from '@/src/types';
 
 /** Per-state widget content. Long, and never the reason a widget is missing, so it is left out. */
 const EXCLUDED_STATES = ['online', 'offline', 'away', 'prechat'];
@@ -83,15 +78,16 @@ export interface SettingsGroup {
 }
 
 /**
- * Parses the widget-settings response body.
+ * Parses the widget settings.
  *
- * @param body - Parsed JSON body, with the version in `data` and the widget's own settings in `data.widget`.
- * @returns Settings the rules need, or null when the body has an unexpected shape.
+ * @param response - Settings returned by {@link omitStates}, with the widget's own ones in `widget`.
+ * @returns Settings the rules need, or null when they have an unexpected shape.
  */
-export function parseSettings(body: unknown): WidgetSettings | null {
-	if (!isRecord(body) || !isRecord(body.data) || !isRecord(body.data.widget)) return null;
+export function parseSettings(response: Record<string, unknown>): WidgetSettings | null {
+	const { settingsVersion, widget } = response;
 
-	const { settingsVersion, widget } = body.data;
+	if (!isRecord(widget)) return null;
+
 	const { visibility, scheduler, consent } = widget;
 
 	if (!isRecord(visibility) || (typeof settingsVersion !== 'string' && typeof settingsVersion !== 'number')) {
@@ -184,49 +180,19 @@ export function groupSettings(response: Record<string, unknown>): SettingsGroup[
 }
 
 /**
- * Loads widget settings the same way the widget does, without creating a visitor session.
+ * Takes the settings from the answer the widget itself got. Tawk answers 403 when the extension asks for them.
  *
- * @param environment - Environment to ask.
- * @param propertyId - Tawk property (account) id.
- * @param widgetId - Tawk widget id.
- * @param fetchImpl - Fetch implementation, injectable for tests.
- * @returns Settings, or the error that stopped the request.
+ * @param events - Events of the environment under test, oldest first.
+ * @returns The settings, or why there are none.
  */
-export async function fetchWidgetSettings(
-	environment: TawkEnvironment,
-	propertyId: string,
-	widgetId: string,
-	fetchImpl: typeof fetch = fetch,
-): Promise<SettingsResult> {
-	const url = new URL('/v1/widget-settings', ENVIRONMENTS[environment].visitorApi);
+export function capturedSettings(events: TimelineEvent[]): SettingsResult {
+	const response = events.findLast((event) => event.settings !== undefined)?.settings;
 
-	url.searchParams.set('propertyId', propertyId);
-	url.searchParams.set('widgetId', widgetId);
+	if (!response) return { status: 'missing', reason: 'The widget did not load any on this page' };
 
-	try {
-		const response = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(TIMEOUT_MS) });
-		const body = (await response.json().catch(() => null)) as unknown;
-		const serverError = pickServerError(body);
+	const settings = parseSettings(response);
 
-		if (!response.ok || serverError) {
-			const reason = [response.ok ? null : `HTTP ${response.status}`, serverError?.text]
-				.filter(Boolean)
-				.join(', ');
-			const isClientError = response.status >= 400 && response.status < 500;
-
-			return { status: 'error', reason, refused: serverError ? serverError.reason === 'refused' : isClientError };
-		}
-
-		const settings = parseSettings(body);
-
-		if (!settings) return { status: 'error', reason: 'Unexpected settings response', refused: false };
-
-		return { status: 'ok', settings, response: omitStates(body) };
-	} catch (error) {
-		if (error instanceof DOMException && error.name === 'TimeoutError') {
-			return { status: 'error', reason: NO_ANSWER, refused: false };
-		}
-
-		return { status: 'error', reason: error instanceof Error ? error.message : String(error), refused: false };
-	}
+	return settings ?
+			{ status: 'ok', settings, response }
+		:	{ status: 'missing', reason: 'Unexpected settings response' };
 }

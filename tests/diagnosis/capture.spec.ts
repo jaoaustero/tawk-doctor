@@ -11,6 +11,15 @@ describe('isSettled', () => {
 		expect(isSettled(events, LOADED_AT, LOADED_AT + 1_500, false)).toBe(true);
 	});
 
+	it('Should wait for a retry after the connection drops', () => {
+		const events = [
+			makeEvent({ kind: 'socket-open', time: LOADED_AT }),
+			makeEvent({ kind: 'socket-close', time: LOADED_AT }),
+		];
+
+		expect(isSettled(events, LOADED_AT, LOADED_AT + 3_000, false)).toBe(false);
+	});
+
 	it('Should wait through the first retry when nothing connected', () => {
 		const events = [makeEvent({ status: 500, time: LOADED_AT })];
 

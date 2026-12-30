@@ -223,8 +223,22 @@ describe('socketFailed', () => {
 			title: 'The live connection to Tawk drops',
 			evidence: ['Closed or failed: 1', 'Closed, code 1006: wss://vsa1.tawk.to/s/'],
 		});
-		// Without the widget on the page, the drop follows from the widget removing itself.
-		expect(socketFailed(makeContext({ events }))).toEqual([]);
+		// The network can cut the connection before the launcher renders.
+		expect(socketFailed(makeContext({ events }))).toHaveLength(1);
+		expect(widgetRemoved(makeContext({ events }))).toEqual([]);
+	});
+
+	it('Should leave a connection that Tawk or the page ended to other rules', () => {
+		const opened = makeEvent({ kind: 'socket-open' });
+		const banned = makeEvent({ kind: 'visitor-banned' });
+		const closed = makeEvent({ kind: 'socket-close', detail: 'code 1005' });
+		const cancelled = { ...failed, detail: 'net::ERR_ABORTED' };
+		const snapshot = makeSnapshot({ surfaces: [makeSurface()] });
+
+		expect(socketFailed(makeContext({ snapshot, events: [opened, banned, closed] }))).toEqual([]);
+		expect(widgetRemoved(makeContext({ snapshot, events: [opened, banned, closed] }))[0].id).toBe('visitor-banned');
+		expect(socketFailed(makeContext({ events: [opened, closed] }))).toEqual([]);
+		expect(socketFailed(makeContext({ events: [cancelled] }))).toEqual([]);
 	});
 
 	it('Should return nothing when a later attempt opened, or the browser blocked the socket', () => {

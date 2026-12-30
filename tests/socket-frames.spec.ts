@@ -9,5 +9,6 @@ describe('removalReason', () => {
 	it('Should ignore other disconnects and chat messages', () => {
 		expect(removalReason('42["remoteDisconnect",{"msg":"RECONNECT"}]')).toBeNull();
 		expect(removalReason('42["visitorChatMessage",{"m":"Am I BANNED?"}]')).toBeNull();
+		expect(removalReason('42["visitorChatMessage",{"m":"What is pageDisable?"}]')).toBeNull();
 	});
 });

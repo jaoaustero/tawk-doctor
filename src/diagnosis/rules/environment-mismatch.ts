@@ -18,7 +18,7 @@ export const environmentMismatch: Rule = ({ environment, snapshot }) => {
 			id: 'environment-mismatch',
 			severity: severityOf(snapshot),
 			title: `This page uses the ${ENVIRONMENTS[actual].label.toLowerCase()} widget`,
-			why: `The check ran against ${ENVIRONMENTS[environment].label.toLowerCase()}, so its other results do not apply here.`,
+			why: `The check ran against ${ENVIRONMENTS[environment].label.toLowerCase()}, so it could not check this widget.`,
 			evidence: snapshot.embed ? [snapshot.embed.url] : [],
 		},
 	];

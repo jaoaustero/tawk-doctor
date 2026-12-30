@@ -39,8 +39,8 @@ evidence and Help Center articles.
 
 - **Staging / Production:** picks the deployment to check, `talk.lv` or `tawk.to`. It follows the page until you choose.
 - **Clear:** drops the findings and the timeline of the tab.
-- **Settings:** the `widget-settings` response without the online, offline, away and prechat states. The check asks Tawk
-  for it directly, so it works even when the widget never starts.
+- **Settings:** the `widget-settings` response without the online, offline, away and prechat states. It is
+  the answer the widget itself got, because Tawk turns the extension's own requests down with a 403.
 - **Timeline:** Tawk requests, socket events, console errors and CSP violations. Clears itself when the page changes.
 - **Share report:** copies the report as Markdown, and as HTML for editors such as Slack that keep pasted formatting.
 

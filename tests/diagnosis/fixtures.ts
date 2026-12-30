@@ -92,7 +92,7 @@ export function makeContext(overrides: Partial<RuleContext> = {}): RuleContext {
 		environment: 'production',
 		snapshot: makeSnapshot(),
 		events: [],
-		settings: { status: 'skipped', reason: 'test' },
+		settings: { status: 'missing', reason: 'test' },
 		...overrides,
 	};
 }

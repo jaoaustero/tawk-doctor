@@ -84,7 +84,7 @@ export interface WidgetSettings {
 	consentConfigured: boolean;
 }
 
-/** Outcome of loading widget settings. */
+/** Settings the widget loaded, or why there are none. */
 export type SettingsResult =
 	| {
 			status: 'ok';
@@ -92,13 +92,7 @@ export type SettingsResult =
 			/** The whole response, without the online, offline, away and prechat states. */
 			response: Record<string, unknown>;
 	  }
-	| {
-			status: 'error';
-			reason: string;
-			/** True when Tawk answered and turned the ids down, false when it could not answer. */
-			refused: boolean;
-	  }
-	| { status: 'skipped'; reason: string };
+	| { status: 'missing'; reason: string };
 
 /** Input shared by every rule. */
 export interface RuleContext {

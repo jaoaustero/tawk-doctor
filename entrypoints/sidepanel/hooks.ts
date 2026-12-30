@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { readIdentity } from '@/src/diagnosis/snapshot';
 import type { PageIdentity } from '@/src/diagnosis/types';
 
@@ -105,19 +105,25 @@ export type CopyState = 'idle' | 'copied' | 'failed';
  */
 export function useCopy(): [CopyState, (text: string, html?: string) => void] {
 	const [state, setState] = useState<CopyState>('idle');
+	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+	useEffect(() => () => clearTimeout(timer.current), []);
+
+	const show = (result: CopyState) => {
+		clearTimeout(timer.current);
+		setState(result);
+		timer.current = setTimeout(() => setState('idle'), 2000);
+	};
 
 	const copy = (text: string, html?: string) => {
 		const item: Record<string, string> = { 'text/plain': text };
 
 		if (html !== undefined) item['text/html'] = html;
 
-		navigator.clipboard
-			.write([new ClipboardItem(item)])
-			.then(
-				() => setState('copied'),
-				() => setState('failed'),
-			)
-			.finally(() => setTimeout(() => setState('idle'), 2000));
+		navigator.clipboard.write([new ClipboardItem(item)]).then(
+			() => show('copied'),
+			() => show('failed'),
+		);
 	};
 
 	return [state, copy];

@@ -1,4 +1,4 @@
-import { createEvent, eventsForEnvironment, NO_ANSWER } from '@/src/event-log';
+import { createEvent, eventsForEnvironment, isSocketEvent, NO_ANSWER } from '@/src/event-log';
 import { readTimeline, recordEvent } from '@/src/event-store';
 import { openRequestsOf } from '@/src/network-log';
 import type { TawkEnvironment } from '@/src/tawk-hosts';
@@ -29,7 +29,7 @@ export function isSettled(events: TimelineEvent[], loadedAt: number, now: number
 	if (now - loadedAt >= WIDGET_TIMEOUT_MS) return true;
 
 	const quietFor = now - Math.max(loadedAt, events.at(-1)?.time ?? 0);
-	const isConnected = events.some((event) => event.kind === 'socket-open');
+	const isConnected = events.findLast(isSocketEvent)?.kind === 'socket-open';
 
 	return !isWaiting && quietFor >= (isConnected ? CONNECTED_QUIET_MS : QUIET_MS);
 }
@@ -74,11 +74,11 @@ export async function reloadAndCapture(tabId: number, environment: TawkEnvironme
 	const loadedAt = Date.now();
 	const readEvents = async () => eventsForEnvironment(await readTimeline(tabId), environment);
 
-	while (!isSettled(await readEvents(), loadedAt, Date.now(), openRequestsOf(tabId).length > 0)) {
+	while (!isSettled(await readEvents(), loadedAt, Date.now(), openRequestsOf(tabId, environment).length > 0)) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 	}
 
-	for (const { kind, url, startedAt } of openRequestsOf(tabId)) {
+	for (const { kind, url, startedAt } of openRequestsOf(tabId, environment)) {
 		if (Date.now() - startedAt < NO_ANSWER_MS) continue;
 
 		await recordEvent(createEvent(tabId, { source: 'network', kind, url, detail: NO_ANSWER }));

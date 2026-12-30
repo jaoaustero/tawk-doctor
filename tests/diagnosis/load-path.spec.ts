@@ -6,17 +6,43 @@ const MAIN = makeEvent({ url: 'https://embed.tawk.to/_s/v4/app/1/js/twk-main.js'
 const SESSION_URL = 'https://va.tawk.to/v1/session/start';
 const STARTED = makeEvent({ kind: 'session-start', url: SESSION_URL, flags: { agentStatus: 'online' } });
 
+const SETTINGS_URL = 'https://va.tawk.to/v1/widget-settings';
+const SETTINGS = makeEvent({ kind: 'settings-loaded', url: SETTINGS_URL });
+
 const checkOf = (stage: StageId, input: LoadPathInput) => buildLoadPath(input).find((check) => check.stage === stage);
 
 describe('buildLoadPath', () => {
 	it('Should pass every step of a working widget', () => {
 		const path = buildLoadPath({
-			events: [EMBED, MAIN, STARTED, makeEvent({ kind: 'socket-open' })],
+			events: [EMBED, MAIN, SETTINGS, STARTED, makeEvent({ kind: 'socket-open' })],
 			snapshot: makeSnapshot({ connected: true, agentStatus: 'online', surfaces: [makeSurface()] }),
 			settings: makeSettings(),
 		});
 
 		expect(path.map((check) => check.status)).toEqual(Array(6).fill('pass'));
+	});
+
+	it('Should not judge a page of the other environment', () => {
+		const snapshot = makeSnapshot({ environment: 'staging', connected: true, surfaces: [makeSurface()] });
+		const path = buildLoadPath({ environment: 'production', events: [], snapshot });
+
+		expect(path[0]).toMatchObject({ status: 'fail', detail: 'This page uses staging' });
+		expect(path.slice(1).every((check) => check.status === 'unknown')).toBe(true);
+	});
+
+	it('Should ignore requests the page cancelled', () => {
+		const events = [makeEvent({ url: SETTINGS_URL, detail: 'net::ERR_ABORTED' })];
+
+		expect(checkOf('settings', { events })?.status).toBe('unknown');
+	});
+
+	it('Should show a failed session even when the page starts the widget itself', () => {
+		const snapshot = makeSnapshot({ autoStart: false });
+
+		expect(checkOf('session', { events: [], snapshot })?.detail).toContain('Waiting');
+		expect(checkOf('session', { events: [makeEvent({ url: SESSION_URL, status: 500 })], snapshot })?.status).toBe(
+			'fail',
+		);
 	});
 
 	it('Should show progress from events alone while the page loads', () => {

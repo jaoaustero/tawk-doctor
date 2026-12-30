@@ -1,5 +1,6 @@
 import { isWidgetMounted } from '@/src/diagnosis/load-path';
 import type { Finding, Rule } from '@/src/diagnosis/types';
+import { isDroppedSocket, isSocketEvent } from '@/src/event-log';
 import type { RemovalReason } from '@/src/socket-frames';
 
 const REASONS: Record<RemovalReason, Finding> = {
@@ -26,13 +27,18 @@ const REASONS: Record<RemovalReason, Finding> = {
  * @returns A finding with the reason Tawk sent, when it was captured.
  */
 export const widgetRemoved: Rule = ({ events, snapshot }) => {
-	const isConnected = events.some((event) => event.kind === 'socket-open');
-
-	if (!isConnected || isWidgetMounted(snapshot)) return [];
+	// Connected again, so nothing is wrong now.
+	if (snapshot.connected) return [];
 
 	for (const kind of ['visitor-banned', 'property-disabled'] as const) {
 		if (events.some((event) => event.kind === kind)) return [REASONS[kind]];
 	}
+
+	const isOpened = events.some((event) => event.kind === 'socket-open');
+	const last = events.findLast(isSocketEvent);
+
+	// A connection that was cut off belongs to the rule for failed sockets.
+	if (!isOpened || isWidgetMounted(snapshot) || (last && isDroppedSocket(last))) return [];
 
 	return [
 		{

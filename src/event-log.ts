@@ -93,6 +93,16 @@ export function eventsForEnvironment(events: TimelineEvent[], environment: TawkE
 }
 
 /**
+ * Checks whether the page cancelled a request itself, which tells nothing about Tawk.
+ *
+ * @param event - Event to check.
+ * @returns True for cancelled requests and sockets.
+ */
+export function isCancelled(event: TimelineEvent): boolean {
+	return event.detail === 'net::ERR_ABORTED';
+}
+
+/**
  * Checks whether a request got no usable answer. A request the page cancelled itself does not count.
  *
  * @param event - Event to check.
@@ -102,7 +112,7 @@ export function isFailedRequest(event: TimelineEvent): boolean {
 	if (event.status !== undefined) return event.status >= 400;
 	if (event.detail === NO_ANSWER) return true;
 
-	return event.detail?.startsWith('net::') === true && event.detail !== 'net::ERR_ABORTED';
+	return event.detail?.startsWith('net::') === true && !isCancelled(event);
 }
 
 /**
@@ -114,7 +124,9 @@ export function isFailedRequest(event: TimelineEvent): boolean {
 export function failedRequests(events: TimelineEvent[]): TimelineEvent[] {
 	return events.filter((event, index) => {
 		const isLoadedLater = () => {
-			return events.slice(index + 1).some((later) => later.url === event.url && !isFailedRequest(later));
+			return events.slice(index + 1).some((later) => {
+				return later.url === event.url && !isFailedRequest(later) && !isCancelled(later);
+			});
 		};
 
 		return isFailedRequest(event) && !isLoadedLater();
@@ -132,13 +144,24 @@ export function isSocketEvent(event: TimelineEvent): boolean {
 }
 
 /**
+ * Checks whether an open socket was cut off, by the network or the server. The widget and the page close theirs with
+ * one of the codes for a normal end.
+ *
+ * @param event - Event to check.
+ * @returns True for sockets that closed with any other code.
+ */
+export function isDroppedSocket(event: TimelineEvent): boolean {
+	return event.kind === 'socket-close' && !/^code (1000|1001|1005)$/.test(event.detail ?? '');
+}
+
+/**
  * Checks whether an event shows something going wrong.
  *
  * @param event - Event to check.
  * @returns True for failed requests, failed sockets and errors.
  */
 export function isProblemEvent(event: TimelineEvent): boolean {
-	return isFailedRequest(event) || PROBLEM_KINDS.includes(event.kind);
+	return isFailedRequest(event) || isDroppedSocket(event) || PROBLEM_KINDS.includes(event.kind);
 }
 
 /**

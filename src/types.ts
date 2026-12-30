@@ -25,6 +25,8 @@ export interface TimelineEvent {
 	status?: number;
 	detail?: string;
 	flags?: SessionFlags;
+	/** Settings the widget loaded, without its online, offline, away and prechat states. */
+	settings?: Record<string, unknown>;
 }
 
 /** Event posted by the page hook, before the background adds id and tab id. */
