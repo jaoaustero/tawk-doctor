@@ -1,0 +1,174 @@
+{
+  "articles": {
+    "why-is-the-tawkto-chat-widget-not-showing-on-my-website": {
+      "title": "Why is the tawk.to chat widget not showing on my website?",
+      "summary": "Work through the common causes of a missing widget, from settings and bans to ad blockers and console errors."
+    },
+    "adding-a-widget-to-your-website": {
+      "title": "Adding the tawk.to widget to your website",
+      "summary": "Copy the right widget code from the dashboard and add it to the pages where the widget is missing."
+    },
+    "where-can-i-find-the-property-and-widget-id": {
+      "title": "Where can I find the property and widget IDs?",
+      "summary": "Find the correct property and widget IDs to replace wrong or missing ones in the widget code."
+    },
+    "restricting-your-widget-by-platform-domain-or-country": {
+      "title": "Restricting your widget by platform, domain or country",
+      "summary": "Check or change the rules that hide the widget on certain domains, countries or devices."
+    },
+    "how-to-change-the-referrer-policy-setting-on-your-website": {
+      "title": "How to change the Referrer-Policy (CORS) setting on your website",
+      "summary": "Set a Referrer-Policy that lets the widget detect the page it is on, so it can load."
+    },
+    "why-are-images-not-showing-up-in-the-widget": {
+      "title": "Resolving Content Security Policy (CSP) issues blocking the widget, images, and Knowledge Base articles",
+      "summary": "Add the tawk.to domains to the site's Content Security Policy so the widget can load and connect."
+    },
+    "removing-a-ban": {
+      "title": "Removing a ban",
+      "summary": "Take a visitor or IP address off the ban list so the widget shows for them again."
+    },
+    "banning-a-visitor": {
+      "title": "Banning a visitor",
+      "summary": "Check whether a ban covers one browser or a whole IP address, which also blocks others on that network."
+    },
+    "why-does-my-dashboard-keep-disconnecting": {
+      "title": "Why does my dashboard keep disconnecting?",
+      "summary": "Stop a firewall, VPN, proxy or antivirus from breaking WebSocket connections (written for the dashboard)."
+    },
+    "widget-not-showing-up-with-wordpress-plugin-enable-third-party-cookies": {
+      "title": "Widget not showing up with WordPress Plugin: enable third party cookies",
+      "summary": "Allow cookies again in Chrome, Firefox, Opera or Safari when blocked cookies keep the widget from showing."
+    },
+    "what-are-tawkto-cookies-and-what-do-they-do": {
+      "title": "What are tawk.to cookies and what do they do?",
+      "summary": "See which cookies and storage keys the widget uses, so a cookie banner can be set to allow them."
+    },
+    "change-how-the-widget-behaves-on-your-site": {
+      "title": "Change how the widget behaves on your site",
+      "summary": "Turn off the settings that hide the widget on desktop, on mobile or while it is offline."
+    },
+    "the-difference-between-online-away-and-invisible": {
+      "title": "The difference between Online, Away and Invisible",
+      "summary": "See when agent status takes the widget offline and which setting controls it."
+    },
+    "restricting-the-chat-widget-from-showing-on-desktop-or-mobile": {
+      "title": "Restricting the chat widget from showing on desktop or mobile",
+      "summary": "Check the Platform Restriction rule that shows or hides the widget on desktop or mobile."
+    },
+    "how-to-make-the-widget-appear-after-a-trigger": {
+      "title": "How to make the widget appear after a trigger",
+      "summary": "See how page code hides the widget with hideWidget() and shows it again with showWidget()."
+    },
+    "using-the-widget-scheduler": {
+      "title": "Using the Widget Scheduler",
+      "summary": "Change the widget's hours or time zone, or turn the schedule off, to bring it back online."
+    },
+    "enabling-and-managing-your-consent-form": {
+      "title": "Enabling and managing your consent form",
+      "summary": "Choose who sees the consent form before chatting, edit its wording, or turn it off."
+    },
+    "setting-up-us-state-privacy-consent-two-party-consent": {
+      "title": "Setting up U.S. two-party consent for your chat widget",
+      "summary": "Choose which U.S. states see the consent prompt before a chat, or turn it off."
+    },
+    "customizing-your-z-index-with-the-javascript-api": {
+      "title": "Customizing your z-index with JavaScript",
+      "summary": "Change the widget's z-index so it sits above the page element that covers it."
+    },
+    "changing-the-widget-position": {
+      "title": "Changing the widget position",
+      "summary": "Move the widget to another side or corner of the screen, away from the element that covers it."
+    },
+    "customizing-your-widget-placement-with-the-javascript-api": {
+      "title": "Customizing your widget placement with JavaScript",
+      "summary": "Shift the widget by exact offsets so it stops overlapping a menu or footer."
+    }
+  },
+  "byFinding": {
+    "embed-missing": [
+      "adding-a-widget-to-your-website",
+      "where-can-i-find-the-property-and-widget-id",
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "embed-not-started": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "restricting-your-widget-by-platform-domain-or-country",
+      "how-to-change-the-referrer-policy-setting-on-your-website"
+    ],
+    "widget-not-found": [
+      "where-can-i-find-the-property-and-widget-id",
+      "adding-a-widget-to-your-website"
+    ],
+    "script-blocked": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "script-http-error": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "csp-violation": [
+      "why-are-images-not-showing-up-in-the-widget"
+    ],
+    "settings-request-failed": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "where-can-i-find-the-property-and-widget-id"
+    ],
+    "property-rejected": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "where-can-i-find-the-property-and-widget-id"
+    ],
+    "session-start-failed": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "visitor-banned": [
+      "removing-a-ban",
+      "banning-a-visitor"
+    ],
+    "property-disabled": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "widget-removed": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "removing-a-ban"
+    ],
+    "cookies-blocked": [
+      "widget-not-showing-up-with-wordpress-plugin-enable-third-party-cookies",
+      "what-are-tawkto-cookies-and-what-do-they-do"
+    ],
+    "socket-failed": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "why-does-my-dashboard-keep-disconnecting"
+    ],
+    "hidden-offline": [
+      "change-how-the-widget-behaves-on-your-site",
+      "the-difference-between-online-away-and-invisible"
+    ],
+    "hidden-by-visibility": [
+      "change-how-the-widget-behaves-on-your-site",
+      "restricting-the-chat-widget-from-showing-on-desktop-or-mobile"
+    ],
+    "auto-start-off": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website",
+      "how-to-make-the-widget-appear-after-a-trigger"
+    ],
+    "hidden-by-page-script": [
+      "how-to-make-the-widget-appear-after-a-trigger",
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ],
+    "outside-schedule": [
+      "using-the-widget-scheduler"
+    ],
+    "consent-required": [
+      "enabling-and-managing-your-consent-form",
+      "setting-up-us-state-privacy-consent-two-party-consent"
+    ],
+    "covered-by-element": [
+      "customizing-your-z-index-with-the-javascript-api",
+      "changing-the-widget-position",
+      "customizing-your-widget-placement-with-the-javascript-api"
+    ],
+    "tawk-console-error": [
+      "why-is-the-tawkto-chat-widget-not-showing-on-my-website"
+    ]
+  }
+}

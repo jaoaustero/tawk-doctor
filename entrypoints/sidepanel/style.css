@@ -1,1 +1,43 @@
 @import 'tailwindcss';
+
+/* Colors follow the tawk.to dashboard: white surfaces, thin gray lines, and green for what works or can be pressed. */
+@theme {
+	--font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+	--text-xs: 0.75rem;
+	--text-sm: 0.8125rem;
+	--text-base: 0.875rem;
+	--text-lg: 1.125rem;
+
+	--color-ink: #17201c;
+	--color-muted: #56615c;
+	--color-line: #dfe5e2;
+	--color-wash: #f4f6f5;
+	--color-brand: #03a84e;
+	--color-action: #03823c;
+	--color-action-strong: #026930;
+	--color-good: #026930;
+	--color-good-wash: #e8f6ee;
+	--color-bad: #c62c36;
+	--color-bad-wash: #fdf0f0;
+	--color-warn: #8a5a00;
+	--color-warn-wash: #fcf4e2;
+}
+
+@layer base {
+	:root {
+		color-scheme: light;
+		/* Results grow past the panel's height. Without this, the scrollbar would move everything when it appears. */
+		scrollbar-gutter: stable;
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--color-action);
+		outline-offset: 2px;
+	}
+
+	button:not(:disabled),
+	summary {
+		cursor: pointer;
+	}
+}
