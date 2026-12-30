@@ -1,14 +1,9 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
-import { pickServerError } from '@/src/server-error';
 import { pickSessionFlags } from '@/src/session-flags';
-import { removalReason } from '@/src/socket-frames';
-import { EMBED_URL_PATTERN, isTawkUrl } from '@/src/tawk-hosts';
+import { isTawkUrl } from '@/src/tawk-hosts';
 import { PAGE_MESSAGE_SOURCE, type PageEvent } from '@/src/types';
 
 const TAWK_TEXT = /tawk/i;
-
-/** Requests whose answer decides whether the widget starts. */
-const WATCHED_PATHS = ['/v1/session/start', '/v1/widget-settings'];
 
 /**
  * Posts a captured event to the isolated-world relay.
@@ -26,88 +21,64 @@ function post(event: PageEvent): void {
  * @returns The request URL.
  */
 function urlOf(input: RequestInfo | URL): string {
-	return input instanceof Request ? input.url : String(input);
+	if (typeof input === 'string') return input;
+	if (input instanceof URL) return input.href;
+
+	return input.url;
 }
 
-/**
- * Reports what a settings or session answer says. Only the error and three session flags leave the page.
- *
- * @param url - Request URL.
- * @param response - Copy of the response.
- * @returns Promise that resolves once the answer is reported.
- */
-async function reportAnswer(url: string, response: Response): Promise<void> {
-	const body: unknown = await response.json();
-	const error = pickServerError(body);
-	const flags = pickSessionFlags(body);
-
-	if (error) {
-		const kind = error.reason === 'failed' ? 'server-error' : 'request-refused';
-
-		post({ source: 'network', kind, url, detail: error.text });
-	} else if (url.includes('/v1/widget-settings')) {
-		post({ source: 'network', kind: 'settings-loaded', url });
-	} else if (flags) {
-		post({ source: 'network', kind: 'session-start', url, flags });
-	}
-}
-
-/** Wraps fetch to read two answers from Tawk. The background worker records the requests themselves. */
+/** Wraps fetch so Tawk requests and their failures are recorded. */
 function hookFetch(): void {
 	const originalFetch = window.fetch.bind(window);
 
-	window.fetch = (...args: Parameters<typeof fetch>): Promise<Response> => {
-		const url = urlOf(args[0]);
-		const request = originalFetch(...args);
+	window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		const url = urlOf(input);
 
-		if (isTawkUrl(url) && WATCHED_PATHS.some((path) => url.includes(path))) {
-			// Failed requests and answers that are not JSON are visible in the request log.
-			request.then((response) => reportAnswer(url, response.clone())).catch(() => undefined);
-		}
+		if (!isTawkUrl(url)) return originalFetch(input, init);
 
-		return request;
+		return originalFetch(input, init).then(
+			(response) => {
+				post({ source: 'network', kind: 'fetch', url, status: response.status });
+
+				if (url.includes('/v1/session/start') && response.ok) {
+					response
+						.clone()
+						.json()
+						.then((body: unknown) => {
+							const flags = pickSessionFlags(body);
+
+							if (flags) post({ source: 'network', kind: 'session-start', url, flags });
+						})
+						.catch(() => undefined);
+				}
+
+				return response;
+			},
+			(error: unknown) => {
+				post({ source: 'network', kind: 'fetch-failed', url, detail: String(error) });
+
+				throw error;
+			},
+		);
 	};
 }
 
-/**
- * Reads a socket frame as text.
- *
- * @param data - Frame data, text or binary.
- * @returns The frame's text.
- */
-async function frameText(data: unknown): Promise<string> {
-	if (typeof data === 'string') return data;
-	if (data instanceof Blob) return data.text();
-
-	return data instanceof ArrayBuffer ? new TextDecoder().decode(data) : '';
-}
-
-/** Wraps WebSocket so the life of a Tawk connection is recorded, without the messages it carries. */
+/** Wraps WebSocket so Tawk socket opens, errors and closes are recorded. */
 function hookWebSocket(): void {
 	const OriginalWebSocket = window.WebSocket;
 
 	window.WebSocket = new Proxy(OriginalWebSocket, {
-		construct(target, args: unknown[], newTarget) {
-			// Keeps the methods of a site's own class that extends WebSocket.
-			const socket = Reflect.construct(target, args, newTarget) as WebSocket;
+		construct(target, args: [string | URL, string | string[] | undefined]) {
+			const socket = new target(args[0], args[1]);
 			const url = String(args[0]);
 
 			if (!isTawkUrl(url)) return socket;
 
-			// The background worker records sockets that never open, with the reason Chrome gives.
-			socket.addEventListener('open', () => {
-				post({ source: 'network', kind: 'socket-open', url });
-				socket.addEventListener('close', ({ code }) =>
-					post({ source: 'network', kind: 'socket-close', url, detail: `code ${code}` }),
-				);
-			});
-			socket.addEventListener('message', (event: MessageEvent<unknown>) => {
-				void frameText(event.data).then((text) => {
-					const reason = removalReason(text);
-
-					if (reason) post({ source: 'network', kind: reason, url });
-				});
-			});
+			socket.addEventListener('open', () => post({ source: 'network', kind: 'socket-open', url }));
+			socket.addEventListener('error', () => post({ source: 'network', kind: 'socket-error', url }));
+			socket.addEventListener('close', (event) =>
+				post({ source: 'network', kind: 'socket-close', url, detail: `code ${event.code}` }),
+			);
 
 			return socket;
 		},
@@ -137,25 +108,35 @@ function hookConsole(): void {
 	}
 }
 
-/** Records uncaught errors from Tawk code and CSP violations. */
+/** Records Tawk script load failures, uncaught errors and CSP violations. */
 function hookErrors(): void {
-	window.addEventListener('error', (event) => {
-		if (TAWK_TEXT.test(event.message) || isTawkUrl(event.filename)) {
-			post({ source: 'error', kind: 'uncaught-error', url: event.filename, detail: event.message });
-		}
-	});
+	window.addEventListener(
+		'error',
+		(event) => {
+			const target = event.target;
 
-	window.addEventListener('securitypolicyviolation', ({ target, blockedURI, sourceFile, effectiveDirective }) => {
-		// A blocked inline script names no host, so look for the snippet in the script itself.
-		const snippet =
-			target instanceof HTMLScriptElement ? new RegExp(EMBED_URL_PATTERN).exec(target.text)?.[0] : null;
+			if (target instanceof HTMLScriptElement || target instanceof HTMLLinkElement) {
+				const url = target instanceof HTMLScriptElement ? target.src : target.href;
 
-		if (snippet || isTawkUrl(blockedURI) || isTawkUrl(sourceFile)) {
+				if (isTawkUrl(url)) post({ source: 'error', kind: 'resource-load-failed', url });
+
+				return;
+			}
+
+			if (TAWK_TEXT.test(event.message) || isTawkUrl(event.filename)) {
+				post({ source: 'error', kind: 'uncaught-error', url: event.filename, detail: event.message });
+			}
+		},
+		true,
+	);
+
+	window.addEventListener('securitypolicyviolation', (event) => {
+		if (isTawkUrl(event.blockedURI) || TAWK_TEXT.test(event.sourceFile)) {
 			post({
 				source: 'error',
 				kind: 'csp-violation',
-				url: snippet ?? blockedURI,
-				detail: snippet ? `${effectiveDirective}, inline snippet` : effectiveDirective,
+				url: event.blockedURI,
+				detail: event.violatedDirective,
 			});
 		}
 	});

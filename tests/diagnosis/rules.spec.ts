@@ -1,34 +1,32 @@
-import { cookiesBlocked } from '@/src/diagnosis/rules/cookies-blocked';
 import { embedMissing } from '@/src/diagnosis/rules/embed-missing';
-import { embedNotStarted } from '@/src/diagnosis/rules/embed-not-started';
-import { environmentMismatch } from '@/src/diagnosis/rules/environment-mismatch';
 import { hiddenByHostCss } from '@/src/diagnosis/rules/hidden-by-host-css';
-import { hiddenByPageScript } from '@/src/diagnosis/rules/hidden-by-page-script';
 import { hiddenByVisibility } from '@/src/diagnosis/rules/hidden-by-visibility';
 import { scriptBlocked } from '@/src/diagnosis/rules/script-blocked';
 import { settingsRequestFailed } from '@/src/diagnosis/rules/settings-request-failed';
-import { runRules } from '@/src/diagnosis/run';
-import { NO_ANSWER } from '@/src/event-log';
-import {
-	HIDDEN_BY_WIDGET,
-	makeContext,
-	makeEvent,
-	makeSettings,
-	makeSnapshot,
-	makeSurface,
-} from '@/tests/diagnosis/fixtures';
+import { socketFailed } from '@/src/diagnosis/rules/socket-failed';
+import type { WidgetSettings } from '@/src/diagnosis/types';
+import { makeContext, makeEvent, makeSettings, makeSnapshot, makeSurface } from '@/tests/diagnosis/fixtures';
+
+const settingsOk = (show: { desktop?: boolean; mobile?: boolean }, extra: Partial<WidgetSettings> = {}) => ({
+	status: 'ok' as const,
+	settings: makeSettings({
+		visibility: { all: {}, desktop: { show: show.desktop }, mobile: { show: show.mobile } },
+		...extra,
+	}),
+});
 
 describe('embedMissing', () => {
-	it('Should report a page without the snippet', () => {
-		const snapshot = makeSnapshot({ embed: null, loaderPresent: false, propertyId: null, widgetId: null });
+	it('Should report an error when the loader is not on the page', () => {
+		const findings = embedMissing(makeContext({ snapshot: makeSnapshot({ loaderPresent: false }) }));
 
-		expect(embedMissing(makeContext({ snapshot }))[0].title).toContain('not on this page');
+		expect(findings).toHaveLength(1);
+		expect(findings[0].severity).toBe('error');
 	});
 
-	it('Should report a loader without its property id', () => {
+	it('Should report an error when the property id is missing', () => {
 		const findings = embedMissing(makeContext({ snapshot: makeSnapshot({ propertyId: null }) }));
 
-		expect(findings[0].title).toContain('ID is missing');
+		expect(findings[0].id).toBe('embed-missing');
 	});
 
 	it('Should return nothing when the embed is complete', () => {
@@ -36,186 +34,111 @@ describe('embedMissing', () => {
 	});
 });
 
-describe('embedNotStarted', () => {
-	it('Should report a snippet that a cookie banner holds back', () => {
-		const embed = { url: 'https://embed.tawk.to/p/w', requested: false, type: 'text/plain' };
-		const findings = embedNotStarted(makeContext({ snapshot: makeSnapshot({ embed, loaderPresent: false }) }));
-
-		expect(findings[0].evidence).toContain('Script type: text/plain');
-	});
-
-	it('Should report an embed that Tawk answered without a widget', () => {
-		const findings = embedNotStarted(makeContext({ snapshot: makeSnapshot({ loaderPresent: false }) }));
-
-		expect(findings[0].title).toContain('did not start a widget');
-	});
-
-	it('Should leave a blocked or failed embed to its own rule', () => {
-		const ran = makeSnapshot({ loaderPresent: false });
-		const embed = { url: 'https://embed.tawk.to/p/w', requested: false, type: '' };
-		const blocked = makeSnapshot({ loaderPresent: false, embed });
-
-		expect(embedNotStarted(makeContext({ snapshot: ran, events: [makeEvent({ status: 404 })] }))).toEqual([]);
-		expect(
-			embedNotStarted(makeContext({ snapshot: blocked, events: [makeEvent({ kind: 'csp-violation' })] })),
-		).toEqual([]);
-	});
-});
-
-describe('environmentMismatch', () => {
-	it('Should name the environment the page uses', () => {
-		const snapshot = makeSnapshot({ environment: 'staging' });
-
-		expect(environmentMismatch(makeContext({ snapshot }))[0].title).toContain('staging');
-	});
-
-	it('Should return nothing when the page matches or loads a local build', () => {
-		expect(environmentMismatch(makeContext())).toEqual([]);
-		expect(environmentMismatch(makeContext({ snapshot: makeSnapshot({ environment: null }) }))).toEqual([]);
-	});
-});
-
 describe('scriptBlocked', () => {
 	it('Should report requests blocked by the client', () => {
 		const events = [makeEvent({ detail: 'net::ERR_BLOCKED_BY_CLIENT', url: 'https://embed.tawk.to/js' })];
 
-		expect(scriptBlocked(makeContext({ events }))[0].severity).toBe('error');
-	});
-
-	it('Should only warn when the widget shows anyway', () => {
-		const events = [makeEvent({ detail: 'net::ERR_BLOCKED_BY_CLIENT' })];
-		const snapshot = makeSnapshot({ surfaces: [makeSurface()] });
-
-		expect(scriptBlocked(makeContext({ events, snapshot }))[0].severity).toBe('warn');
+		expect(scriptBlocked(makeContext({ events }))).toHaveLength(1);
 	});
 
 	it('Should return nothing when no request was blocked', () => {
-		expect(scriptBlocked(makeContext({ events: [makeEvent({ status: 200 })] }))).toEqual([]);
+		const events = [makeEvent({ status: 200 })];
+
+		expect(scriptBlocked(makeContext({ events }))).toEqual([]);
 	});
 });
 
 describe('settingsRequestFailed', () => {
-	const url = 'https://va.tawk.to/v1/widget-settings?propertyId=property-1';
+	it('Should report a failed settings request', () => {
+		const settings = { status: 'error' as const, error: 'HTTP 404', httpStatus: 404 };
 
-	it('Should tell a refused id from a service that failed', () => {
-		const refused = { status: 'error' as const, reason: 'HTTP 404', refused: true };
-		const failed = { status: 'error' as const, reason: 'Failed to fetch', refused: false };
-
-		expect(settingsRequestFailed(makeContext({ settings: refused }))[0].why).toContain('turned down');
-		expect(settingsRequestFailed(makeContext({ settings: failed }))[0].why).toContain('did not answer');
-	});
-
-	it('Should trust the request of the widget over the one of the check', () => {
-		const failedForWidget = [makeEvent({ kind: 'xmlhttprequest', url, detail: NO_ANSWER })];
-		const failedForCheck = { status: 'error' as const, reason: 'Failed to fetch', refused: false };
-		const loaded = [makeEvent({ kind: 'settings-loaded', url })];
-
-		expect(
-			settingsRequestFailed(makeContext({ events: failedForWidget, settings: makeSettings() }))[0].evidence,
-		).toEqual(['widget-settings: No answer']);
-		expect(settingsRequestFailed(makeContext({ events: loaded, settings: failedForCheck }))).toEqual([]);
+		expect(settingsRequestFailed(makeContext({ settings }))[0].title).toContain('could not be loaded');
 	});
 
 	it('Should return nothing when settings loaded', () => {
-		expect(settingsRequestFailed(makeContext({ settings: makeSettings() }))).toEqual([]);
+		expect(settingsRequestFailed(makeContext({ settings: settingsOk({ desktop: true }) }))).toEqual([]);
 	});
 });
 
-describe('cookiesBlocked', () => {
-	it('Should tell a browser setting from a page that drops cookies', () => {
-		const byBrowser = makeContext({ snapshot: makeSnapshot({ cookies: 'blocked-by-browser' }) });
-		const byPage = makeContext({ snapshot: makeSnapshot({ cookies: 'blocked-by-page' }) });
+describe('socketFailed', () => {
+	it('Should report an error after five failed socket attempts', () => {
+		const events = Array.from({ length: 5 }, () => makeEvent({ kind: 'socket-error' }));
+		const findings = socketFailed(makeContext({ events }));
 
-		expect(cookiesBlocked(byBrowser)[0].title).toContain('browser blocks cookies');
-		expect(cookiesBlocked(byPage)[0].title).toContain('page does not keep cookies');
+		expect(findings[0].severity).toBe('error');
 	});
 
-	it('Should return nothing when cookies work, or the page has no widget', () => {
-		const noWidget = makeSnapshot({ embed: null, loaderPresent: false, cookies: 'blocked-by-browser' });
+	it('Should report a warning for fewer failures', () => {
+		const events = [makeEvent({ kind: 'socket-error' })];
 
-		expect(cookiesBlocked(makeContext())).toEqual([]);
-		expect(cookiesBlocked(makeContext({ snapshot: noWidget }))).toEqual([]);
+		expect(socketFailed(makeContext({ events }))[0].severity).toBe('warn');
+	});
+
+	it('Should return nothing when the socket opened after a failure', () => {
+		const events = [makeEvent({ kind: 'socket-error' }), makeEvent({ kind: 'socket-open' })];
+
+		expect(socketFailed(makeContext({ events }))).toEqual([]);
 	});
 });
 
 describe('hiddenByVisibility', () => {
-	it('Should use the setting of the visitor device', () => {
-		const settings = makeSettings({ visibility: { all: {}, desktop: { show: true }, mobile: { show: false } } });
-		const mobile = makeSnapshot({ isMobile: true });
+	it('Should report the desktop setting when a desktop visitor is hidden', () => {
+		const findings = hiddenByVisibility(
+			makeContext({ snapshot: makeSnapshot({ isMobile: false }), settings: settingsOk({ desktop: false }) }),
+		);
 
-		expect(hiddenByVisibility(makeContext({ snapshot: mobile, settings }))[0].title).toContain('mobile');
-		expect(hiddenByVisibility(makeContext({ settings }))).toEqual([]);
+		expect(findings[0].title).toContain('desktop');
 	});
 
-	it('Should report autoStart false while the widget is hidden', () => {
-		const snapshot = makeSnapshot({ autoStart: false });
+	it('Should use the mobile setting for mobile visitors', () => {
+		const findings = hiddenByVisibility(
+			makeContext({
+				snapshot: makeSnapshot({ isMobile: true }),
+				settings: settingsOk({ desktop: true, mobile: false }),
+			}),
+		);
 
-		expect(hiddenByVisibility(makeContext({ snapshot }))[0].id).toBe('auto-start-off');
+		expect(findings[0].title).toContain('mobile');
 	});
 
-	it('Should return nothing once the widget shows', () => {
-		const snapshot = makeSnapshot({ autoStart: false, surfaces: [makeSurface()] });
+	it('Should report autoStart false as a warning', () => {
+		const findings = hiddenByVisibility(makeContext({ snapshot: makeSnapshot({ autoStart: false }) }));
 
-		expect(hiddenByVisibility(makeContext({ snapshot }))).toEqual([]);
-	});
-});
-
-describe('hiddenByPageScript', () => {
-	const snapshot = makeSnapshot({ chatHidden: true, connected: true, surfaces: [HIDDEN_BY_WIDGET] });
-
-	it('Should report a hidden widget that nothing else explains', () => {
-		expect(hiddenByPageScript(makeContext({ snapshot, settings: makeSettings() }))).toHaveLength(1);
+		expect(findings[0].severity).toBe('warn');
 	});
 
-	it('Should return nothing when a setting explains it', () => {
-		const settings = makeSettings({ visibility: { all: {}, desktop: { show: false }, mobile: {} } });
-
-		expect(hiddenByPageScript(makeContext({ snapshot, settings }))).toEqual([]);
-	});
-
-	it('Should not blame the site when the widget lost its connection', () => {
-		const disconnected = makeSnapshot({ ...snapshot, connected: false });
-
-		expect(hiddenByPageScript(makeContext({ snapshot: disconnected, settings: makeSettings() }))).toEqual([]);
+	it('Should return nothing when the widget is enabled for this device', () => {
+		expect(hiddenByVisibility(makeContext({ settings: settingsOk({ desktop: true }) }))).toEqual([]);
 	});
 });
 
 describe('hiddenByHostCss', () => {
-	it('Should report a launcher hidden by page styles', () => {
-		const surface = makeSurface({ hiddenBy: { element: 'div.banner', reason: 'opacity', setByWidget: false } });
+	it('Should report a surface hidden by page styles', () => {
+		const surface = makeSurface({ hiddenBy: { element: 'div.banner', reason: 'display', setByWidget: false } });
 		const findings = hiddenByHostCss(makeContext({ snapshot: makeSnapshot({ surfaces: [surface] }) }));
 
-		expect(findings[0].evidence).toEqual(['div.banner: opacity: 0']);
+		expect(findings[0].severity).toBe('error');
 	});
 
 	it('Should ignore hiding the widget applied to its own root', () => {
-		const snapshot = makeSnapshot({ surfaces: [HIDDEN_BY_WIDGET] });
+		const surface = makeSurface({ hiddenBy: { element: 'div#root', reason: 'display', setByWidget: true } });
 
-		expect(hiddenByHostCss(makeContext({ snapshot }))).toEqual([]);
+		expect(hiddenByHostCss(makeContext({ snapshot: makeSnapshot({ surfaces: [surface] }) }))).toEqual([]);
 	});
 
-	it('Should warn about a launcher covered by another element', () => {
+	it('Should report a surface covered by another element', () => {
 		const surface = makeSurface({ coveredBy: 'div.cookie-banner' });
 		const findings = hiddenByHostCss(makeContext({ snapshot: makeSnapshot({ surfaces: [surface] }) }));
 
-		expect(findings[0]).toMatchObject({ id: 'covered-by-element', severity: 'warn' });
-	});
-});
-
-describe('runRules', () => {
-	it('Should return nothing for a page with a working widget', () => {
-		const snapshot = makeSnapshot({ connected: true, agentStatus: 'online', surfaces: [makeSurface()] });
-		const events = [makeEvent({ status: 200 }), makeEvent({ kind: 'socket-open' })];
-
-		expect(runRules(makeContext({ snapshot, events, settings: makeSettings() }))).toEqual([]);
+		expect(findings[0].severity).toBe('warn');
 	});
 
-	it('Should list errors before warnings, and repeated evidence once', () => {
-		const failed = makeEvent({ url: 'https://va.tawk.to/v1/session/start', status: 500 });
-		const snapshot = makeSnapshot({ prototypeVersion: '1.6.0', arrayToJsonPatched: true });
-		const findings = runRules(makeContext({ snapshot, events: [failed, failed] }));
+	it('Should skip surfaces that are not mounted', () => {
+		const surface = makeSurface({
+			present: false,
+			hiddenBy: { element: 'x', reason: 'display', setByWidget: false },
+		});
 
-		expect(findings.map((finding) => finding.id)).toEqual(['session-start-failed', 'prototype-conflict']);
-		expect(findings[0].evidence).toEqual(['session/start: HTTP 500']);
+		expect(hiddenByHostCss(makeContext({ snapshot: makeSnapshot({ surfaces: [surface] }) }))).toEqual([]);
 	});
 });

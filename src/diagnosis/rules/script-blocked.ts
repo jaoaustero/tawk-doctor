@@ -1,24 +1,24 @@
-import { severityOf } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 
 /**
- * Reports Tawk requests that the browser or an extension blocked. CSP blocks have their own finding.
+ * Reports Tawk requests blocked by the browser or an extension, such as an ad blocker.
  *
  * @param ctx - Rule context.
- * @returns A finding listing the blocked requests.
+ * @returns A finding when Tawk requests were blocked.
  */
-export const scriptBlocked: Rule = ({ events, snapshot }) => {
-	const blocked = events.filter(({ detail }) => detail?.includes('BLOCKED') && !detail.includes('BLOCKED_BY_CSP'));
+export const scriptBlocked: Rule = ({ events }) => {
+	const blocked = events.filter((event) => event.source === 'network' && event.detail?.includes('BLOCKED'));
 
 	if (blocked.length === 0) return [];
 
 	return [
 		{
 			id: 'script-blocked',
-			severity: severityOf(snapshot),
-			title: 'The browser or an extension blocks Tawk',
-			why: 'An ad blocker, privacy extension or company policy stopped Tawk requests. Try again with extensions off.',
-			evidence: blocked.map((event) => `${event.detail ?? ''}: ${event.url ?? 'unknown URL'}`),
+			severity: 'error',
+			title: 'Tawk requests are blocked by the browser or an extension',
+			why: 'An ad blocker, privacy extension or network policy stopped Tawk from loading.',
+			evidence: blocked.map((event) => `${event.url ?? 'unknown url'}: ${event.detail ?? ''}`),
+			kbTags: ['adblock', 'blocked'],
 		},
 	];
 };

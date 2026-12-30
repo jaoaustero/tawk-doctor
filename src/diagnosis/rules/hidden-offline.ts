@@ -1,29 +1,26 @@
-import { isWidgetMounted, isWidgetVisible } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 import { latestSessionFlags } from '@/src/session-flags';
 
 /**
- * Reports a widget hidden because the page is offline.
+ * Reports a widget hidden because the page is offline, when showWhenOffline is off.
  *
  * @param ctx - Rule context.
- * @returns A finding when the status is offline and the settings hide the widget then.
+ * @returns A finding when the offline state hides the widget.
  */
 export const hiddenOffline: Rule = ({ snapshot, events, settings }) => {
-	// While offline the launcher stays on the page, hidden. When it is missing, something else is wrong.
-	if (settings.status !== 'ok' || !isWidgetMounted(snapshot) || isWidgetVisible(snapshot)) return [];
+	const status = latestSessionFlags(events)?.agentStatus ?? snapshot.agentStatus;
 
-	// The widget's own status follows the schedule. The session only knows about agents.
-	const status = snapshot.agentStatus ?? latestSessionFlags(events)?.agentStatus;
-
-	if (status !== 'offline' || settings.settings.visibility.all.showWhenOffline) return [];
+	if (status !== 'offline' || settings.status !== 'ok') return [];
+	if (settings.settings.visibility.all.showWhenOffline) return [];
 
 	return [
 		{
 			id: 'hidden-offline',
 			severity: 'error',
-			title: 'The widget is set to hide while offline',
-			why: 'The page is offline now. Bring an agent online, or turn off "Hide widget when offline" in the dashboard under Chat Widget > Widget Behavior.',
-			evidence: [`Page status: ${status}`, 'visibility.all.showWhenOffline: false'],
+			title: 'Widget is hidden while the page is offline',
+			why: 'No agent is available and "show when offline" is off, so the widget stays hidden.',
+			evidence: [`agent status: ${status}`, 'visibility.all.showWhenOffline: false'],
+			kbTags: ['offline', 'widget-visibility'],
 		},
 	];
 };

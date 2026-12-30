@@ -1,160 +1,96 @@
-import { STAGES } from '@/src/diagnosis/load-path';
-import { describeSettings } from '@/src/diagnosis/settings';
-import type { CompleteReport, DiagnosisReport, Outcome, Severity } from '@/src/diagnosis/types';
-import { eventLabel, eventOutcome, isProblemEvent, isSocketEvent } from '@/src/event-log';
-import { recommendArticles } from '@/src/kb/recommend';
-import { ENVIRONMENTS, isMainScript, parseEmbedUrl } from '@/src/tawk-hosts';
+import type { DiagnosisReport } from '@/src/diagnosis/types';
 import type { TimelineEvent } from '@/src/types';
-import { verdictOf } from '@/src/verdict';
 
-/** Calls listed in the report, so it stays short enough for one Slack message. */
-const MAX_CALLS = 25;
+/** Query parameters that carry session or visitor identifiers. */
+const SECRET_PARAMS = /^(k|sk|tkn|token|uid|visitor|vid)$/i;
 
-/** Evidence lines listed per finding, in the report and in the panel. */
-export const MAX_EVIDENCE = 5;
-
-const STATUS_MARKS: Record<Outcome['status'], string> = { pass: '✅', fail: '❌', unknown: '➖' };
-
-/** Severity in words, so it never depends on color alone. */
-export const SEVERITY_LABELS: Record<Severity, string> = { error: 'Problem', warn: 'Warning', info: 'Note' };
+/** Timeline entries included in the report. */
+const MAX_TIMELINE = 50;
 
 /**
- * Formats text as inline code. Page content can end up here, so nothing in it may close the code span.
+ * Removes identifiers from a URL, including those embedded in free text.
  *
- * @param text - Text to format.
- * @returns Markdown inline code on one line.
+ * @param text - URL or text that may contain one.
+ * @returns The text with secret query values replaced.
  */
-function code(text: string): string {
-	return `\`${text.replaceAll('`', "'").replace(/\s+/g, ' ')}\``;
+export function redact(text: string): string {
+	return text.replace(/([?&])([^=&\s]+)=([^&\s]*)/g, (match, sep: string, key: string) =>
+		SECRET_PARAMS.test(key) ? `${sep}${key}=[redacted]` : match,
+	);
 }
 
 /**
- * Names a browser. The extension runs in Chromium browsers, and all of them call themselves Chrome too.
+ * Formats the settings summary as Markdown lines.
  *
- * @param userAgent - User agent of the page.
- * @returns Name, version and system, or the user agent itself when a phone is emulated that never runs Chromium.
+ * @param report - Report with optional settings.
+ * @returns Markdown lines for the settings section.
  */
-function browserOf(userAgent: string): string {
-	const names: Record<string, string> = { Edg: 'Edge', OPR: 'Opera' };
-	const match = /(Edg|OPR)\/(\d+)/.exec(userAgent) ?? /(Chrome)\/(\d+)/.exec(userAgent);
-	const system = ['Windows', 'Android', 'Mac', 'CrOS', 'Linux'].find((name) => userAgent.includes(name));
+function settingsLines(report: DiagnosisReport): string[] {
+	const settings = report.settings;
 
-	return match && system ? `${names[match[1]] ?? match[1]} ${match[2]} on ${system}` : userAgent;
+	if (!settings || settings.status !== 'ok') {
+		return [settings?.status === 'error' ? `Could not load settings: ${settings.error}` : 'Settings not loaded.'];
+	}
+
+	const { visibility, scheduler, consentConfigured, settingsVersion } = settings.settings;
+
+	return [
+		`- Settings version: ${settingsVersion}`,
+		`- Visibility: all ${JSON.stringify(visibility.all)}, desktop ${JSON.stringify(visibility.desktop)}, mobile ${JSON.stringify(visibility.mobile)}`,
+		`- Schedule: ${scheduler.enabled ? `enabled, ${scheduler.slots.length} slot(s)` : 'off'}`,
+		`- Consent form configured: ${consentConfigured ? 'yes' : 'no'}`,
+	];
 }
 
 /**
- * Checks whether a call helps to trace a problem. Files that loaded fine are left out, except the two that start
- * the widget.
+ * Builds the Markdown report for a ticket, with session keys and visitor ids removed.
  *
- * @param event - Captured event.
- * @returns True when the report should list the event.
- */
-function isKeyCall(event: TimelineEvent): boolean {
-	if (isProblemEvent(event) || isSocketEvent(event)) return true;
-	if (event.kind === 'xmlhttprequest' || event.kind === 'session-start') return true;
-
-	return isMainScript(event.url) || parseEmbedUrl(event.url ?? '') !== null;
-}
-
-/**
- * Formats each finding as a numbered heading with its evidence and guides below. List items stay on one line, because
- * Slack splits longer ones into several items.
- *
- * @param report - Finished diagnosis.
- * @returns Markdown lines, empty when nothing was found.
- */
-function findingLines({ findings }: CompleteReport): string[] {
-	const articles = recommendArticles(findings);
-
-	return findings.flatMap((finding, index) => {
-		const hidden = finding.evidence.length - MAX_EVIDENCE;
-
-		return [
-			`**${index + 1}. ${SEVERITY_LABELS[finding.severity]}: ${finding.title}**`,
-			finding.why,
-			'',
-			...finding.evidence.slice(0, MAX_EVIDENCE).map((item) => `- ${code(item)}`),
-			...(hidden > 0 ? [`- and ${hidden} more`] : []),
-			...(articles.get(finding) ?? []).map(({ title, url }) => `- Guide: [${title}](${url})`),
-			'',
-		];
-	});
-}
-
-/**
- * Formats the captured calls as a table in a code block, with times relative to the first one.
- *
- * @param events - Captured events, oldest first.
- * @returns Markdown lines, empty when nothing was captured.
- */
-function callLines(events: TimelineEvent[]): string[] {
-	const key = events.filter(isKeyCall);
-	const calls = key.slice(-MAX_CALLS);
-
-	if (calls.length === 0) return ['**Calls:** none captured'];
-
-	const rows = calls.map((event) => {
-		const offset = `+${((event.time - events[0].time) / 1000).toFixed(2)}s`;
-		const address = (event.url ?? '').replace(/^\w+:\/\//, '').replace(/[?#].*$/, '');
-
-		return [offset.padStart(8), eventLabel(event), eventOutcome(event), address]
-			.filter(Boolean)
-			.join('  ')
-			.replace(/\s*\n\s*/g, ' ')
-			.replaceAll('```', "'''");
-	});
-
-	return [`**Key calls (${calls.length} of ${events.length} captured)**`, '', '```', ...rows, '```'];
-}
-
-/**
- * Builds the report to share, as Markdown.
- *
- * @param report - Finished diagnosis.
- * @param events - Captured events of the same environment, oldest first.
+ * @param report - Diagnosis report.
+ * @param events - Tab timeline, oldest first.
  * @returns Markdown text.
  */
 export function buildMarkdownReport(report: DiagnosisReport, events: TimelineEvent[]): string {
-	const verdict = verdictOf(report);
-	const environment = ENVIRONMENTS[report.environment].label;
-	const checkedAt = `${new Date(report.generatedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-	const heading = `**Tawk Doctor: ${verdict.title.charAt(0).toLowerCase()}${verdict.title.slice(1)}**`;
+	const lines: string[] = [
+		'# Tawk Doctor report',
+		'',
+		`- Page: ${redact(report.url)}`,
+		`- Generated: ${new Date(report.generatedAt).toISOString()}`,
+		'',
+	];
 
-	if ('error' in report) {
-		return [
-			heading,
-			code(report.error),
-			'',
-			`- Page: ${report.url}`,
-			`- Environment: ${environment}`,
-			`- Checked: ${checkedAt}`,
-		].join('\n');
+	if (report.error) {
+		lines.push(`Error: ${report.error}`);
+	} else {
+		lines.push('## Findings', '');
+
+		if (report.findings.length === 0) lines.push('No problems found by the checks.');
+
+		for (const finding of report.findings) {
+			lines.push(`### [${finding.severity.toUpperCase()}] ${finding.title}`, '', finding.why, '');
+			for (const item of finding.evidence) lines.push(`- ${redact(item)}`);
+			lines.push('');
+		}
+
+		lines.push('## Checks', '');
+		for (const check of report.checks) {
+			lines.push(`- ${check.ok ? 'OK' : 'FAIL'} ${check.label}: ${redact(check.detail)}`);
+		}
+
+		lines.push('', '## Settings', '', ...settingsLines(report));
 	}
 
-	const { snapshot, settings } = report;
+	const recent = events.slice(-MAX_TIMELINE);
 
-	return [
-		heading,
-		verdict.detail,
-		'',
-		`- Page: ${report.url}`,
-		`- Property ID: ${snapshot.propertyId ? code(snapshot.propertyId) : 'not found'}`,
-		`- Widget ID: ${snapshot.widgetId ? code(snapshot.widgetId) : 'not found'}`,
-		`- Environment: ${environment}`,
-		`- Browser: ${browserOf(snapshot.userAgent)}, ${snapshot.isMobile ? 'mobile' : 'desktop'}, ${snapshot.viewport}`,
-		`- Checked: ${checkedAt}`,
-		'',
-		...findingLines(report),
-		'**Load path**',
-		'',
-		...report.path.map(({ stage, status, detail }) => `- ${STATUS_MARKS[status]} ${STAGES[stage]}: ${detail}`),
-		'',
-		'**Settings**',
-		'',
-		...(settings.status === 'ok' ?
-			describeSettings(settings.settings).map(([label, value]) => `- ${label}: ${value}`)
-		:	[`- Not loaded: ${settings.reason}`]),
-		'',
-		...callLines(events),
-	].join('\n');
+	lines.push('', `## Timeline (last ${recent.length})`, '');
+
+	for (const event of recent) {
+		const time = new Date(event.time).toISOString();
+		const status = event.status === undefined ? '' : ` HTTP ${event.status}`;
+		const url = event.url ? ` ${redact(event.url)}` : '';
+		const detail = event.detail ? ` (${redact(event.detail)})` : '';
+
+		lines.push(`- ${time} [${event.source}] ${event.kind}${status}${url}${detail}`);
+	}
+
+	return lines.join('\n');
 }

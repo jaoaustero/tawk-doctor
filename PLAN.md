@@ -1,7 +1,5 @@
 # Tawk Doctor — browser extension to diagnose the chat widget
 
-> Original plan. Where it differs from the code, the code and `README.md` are current.
-
 ## Context
 
 CS reports "widget not showing / hidden" with a dashboard screenshot, but the cause is on the customer's page:

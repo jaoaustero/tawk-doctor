@@ -1,89 +1,55 @@
-import type { Finding } from '@/src/diagnosis/types';
-import { buildMarkdownReport } from '@/src/report';
-import { makeEvent, makeReport, makeSnapshot } from '@/tests/diagnosis/fixtures';
+import { buildMarkdownReport, redact } from '@/src/report';
+import type { DiagnosisReport } from '@/src/diagnosis/types';
+import { makeEvent } from '@/tests/diagnosis/fixtures';
 
-const refused: Finding = {
-	id: 'property-rejected',
-	severity: 'error',
-	title: 'Tawk refused to start this widget',
-	why: 'The property may be banned.',
-	evidence: ['session/start: ForbiddenError'],
+const report: DiagnosisReport = {
+	generatedAt: 0,
+	url: 'https://shop.example/cart?k=session-key&page=2',
+	findings: [
+		{
+			id: 'embed-missing',
+			severity: 'error',
+			title: 'Tawk embed code is not on this page',
+			why: 'The loader never ran.',
+			evidence: ['window.$_Tawk: undefined'],
+			kbTags: [],
+		},
+	],
+	checks: [{ label: 'Tawk loader on page', ok: false, detail: 'window.$_Tawk missing' }],
 };
 
+describe('redact', () => {
+	it('Should replace session and visitor query values', () => {
+		expect(redact('https://va.tawk.to/s?k=abc&tkn=def&x=1')).toBe(
+			'https://va.tawk.to/s?k=[redacted]&tkn=[redacted]&x=1',
+		);
+	});
+
+	it('Should leave URLs without secrets unchanged', () => {
+		expect(redact('https://example.com/?page=2')).toBe('https://example.com/?page=2');
+	});
+});
+
 describe('buildMarkdownReport', () => {
-	it('Should open with the verdict, its cause and the ids', () => {
-		const report = makeReport({ findings: [refused], snapshot: makeSnapshot() });
+	it('Should list findings and checks', () => {
+		const markdown = buildMarkdownReport(report, []);
 
-		expect(buildMarkdownReport(report, []).split('\n').slice(0, 9)).toEqual([
-			'**Tawk Doctor: the widget is not visible**',
-			'Tawk refused to start this widget',
-			'',
-			'- Page: https://shop.example/cart',
-			'- Property ID: `property-1`',
-			'- Widget ID: `widget-1`',
-			'- Environment: Production',
-			'- Browser: Chrome 143 on Windows, desktop, 1280x800',
-			'- Checked: 1970-01-01 00:00 UTC',
-		]);
+		expect(markdown).toContain('### [ERROR] Tawk embed code is not on this page');
+		expect(markdown).toContain('- FAIL Tawk loader on page: window.$_Tawk missing');
 	});
 
-	it('Should list each finding with its evidence and guides', () => {
-		const markdown = buildMarkdownReport(makeReport({ findings: [refused] }), []);
+	it('Should never include session keys from the page or timeline', () => {
+		const events = [makeEvent({ url: 'https://va.tawk.to/s?k=secret-session&tkn=secret-token' })];
+		const markdown = buildMarkdownReport(report, events);
 
-		expect(markdown).toContain('**1. Problem: Tawk refused to start this widget**\nThe property may be banned.');
-		expect(markdown).toContain('- `session/start: ForbiddenError`');
-		expect(markdown).toMatch(/- Guide: \[.+\]\(https:\/\/help\.tawk\.to\/article\/.+\)/);
-	});
-
-	it('Should cut long evidence and say how much is missing', () => {
-		const evidence = Array.from({ length: 7 }, (_, index) => `line ${index}`);
-		const markdown = buildMarkdownReport(makeReport({ findings: [{ ...refused, evidence }] }), []);
-
-		expect(markdown).toContain('- `line 4`\n- and 2 more');
-		expect(markdown).not.toContain('line 5');
-	});
-
-	it('Should not let page content break out of code', () => {
-		const evidence = ['error: `rm` **bold**\nnext line'];
-		const markdown = buildMarkdownReport(makeReport({ findings: [{ ...refused, evidence }] }), []);
-
-		expect(markdown).toContain("- `error: 'rm' **bold** next line`");
-	});
-
-	it('Should list key calls with their time, and leave out files that loaded', () => {
-		const events = [
-			makeEvent({ time: 1_000, url: 'https://embed.tawk.to/property-1/widget-1', status: 200 }),
-			makeEvent({ time: 1_100, url: 'https://embed.tawk.to/_s/v4/app/1/js/twk-chunk.js', status: 200 }),
-			makeEvent({
-				time: 2_250,
-				kind: 'websocket',
-				url: 'wss://vsa1.tawk.to/s/?k=[redacted]',
-				detail: 'net::ERR_TIMED_OUT',
-			}),
-		];
-		const markdown = buildMarkdownReport(makeReport(), events);
-
-		expect(markdown).toContain('**Key calls (2 of 3 captured)**');
-		expect(markdown).toContain('+1.25s  Socket failed  ERR_TIMED_OUT  vsa1.tawk.to/s/');
-		expect(markdown).not.toContain('twk-chunk');
+		expect(markdown).not.toContain('secret-session');
+		expect(markdown).not.toContain('secret-token');
+		expect(markdown).not.toContain('session-key');
 	});
 
 	it('Should say when settings were not loaded', () => {
-		const settings = { status: 'skipped' as const, reason: 'No property and widget id' };
-
-		expect(buildMarkdownReport(makeReport({ settings }), [])).toContain('- Not loaded: No property and widget id');
-	});
-
-	it('Should explain a page that could not be checked', () => {
-		const report = {
-			generatedAt: 0,
-			url: 'https://shop.example/',
-			environment: 'staging' as const,
-			error: 'No access',
-		};
-		const markdown = buildMarkdownReport(report, []);
-
-		expect(markdown).toContain('**Tawk Doctor: this page could not be checked**\n`No access`');
-		expect(markdown).toContain('- Environment: Staging');
+		expect(buildMarkdownReport({ ...report, settings: { status: 'skipped', reason: 'no ids' } }, [])).toContain(
+			'Settings not loaded.',
+		);
 	});
 });

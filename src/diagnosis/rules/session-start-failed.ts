@@ -1,46 +1,28 @@
 import type { Rule } from '@/src/diagnosis/types';
-import { isFailedRequest } from '@/src/event-log';
-import { latestSessionFlags } from '@/src/session-flags';
 
 /**
- * Reports a visitor session that never started. The widget does not render without one.
+ * Reports a failed session start, the request the widget makes before it can chat.
  *
  * @param ctx - Rule context.
- * @returns A finding that tells a refusal, such as a property ban, from a server or network failure.
+ * @returns A finding when the session start request failed.
  */
 export const sessionStartFailed: Rule = ({ events }) => {
-	// The widget retries, and a later attempt worked.
-	if (latestSessionFlags(events)) return [];
+	const failed = events.filter(
+		(event) =>
+			event.url?.includes('/v1/session/start') === true &&
+			(event.detail !== undefined || (event.status !== undefined && event.status >= 400)),
+	);
 
-	const attempts = events.filter((event) => event.url?.includes('/v1/session/start'));
-	const refusal = attempts.find((event) => event.kind === 'request-refused');
-
-	if (refusal) {
-		return [
-			{
-				id: 'property-rejected',
-				severity: 'error',
-				title: 'Tawk refused to start this widget',
-				why: 'The property may be banned or disabled, or the IDs may be wrong. The widget does not retry after this.',
-				evidence: [`session/start: ${refusal.detail ?? 'refused'}`],
-			},
-		];
-	}
-
-	const failures = attempts.filter((event) => event.kind === 'server-error' || isFailedRequest(event));
-
-	if (failures.length === 0) return [];
-
-	const isServerSide = failures.some((event) => event.kind === 'server-error' || (event.status ?? 0) >= 500);
+	if (failed.length === 0) return [];
 
 	return [
 		{
 			id: 'session-start-failed',
 			severity: 'error',
-			title:
-				isServerSide ? 'Tawk had a server error starting the session' : 'The visitor session could not start',
-			why: 'The widget retries three times, then stays hidden. It cannot appear without a session.',
-			evidence: failures.map((event) => `session/start: ${event.detail ?? `HTTP ${event.status}`}`),
+			title: 'The widget could not start a session',
+			why: 'Without a session the widget cannot register the visitor or open a chat.',
+			evidence: failed.map((event) => event.detail ?? `HTTP ${event.status ?? 'unknown'}`),
+			kbTags: ['network', 'visitor'],
 		},
 	];
 };

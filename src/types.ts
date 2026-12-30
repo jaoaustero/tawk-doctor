@@ -1,11 +1,10 @@
-import { isTawkEnvironment, type TawkEnvironment } from '@/src/tawk-hosts';
-
 /** Marker on window messages posted by the page hook. */
 export const PAGE_MESSAGE_SOURCE = 'tawk-doctor';
 
 /** Where a timeline event was captured. */
-export type EventSource = 'network' | 'console' | 'error';
+export type EventSource = 'network' | 'page' | 'console' | 'error';
 
+/** One captured Tawk-related event shown in the timeline. */
 /** Non-identifying flags read from the session start response. */
 export interface SessionFlags {
 	agentStatus?: string;
@@ -13,13 +12,11 @@ export interface SessionFlags {
 	timezone?: { tzo: number; utc: number };
 }
 
-/** One captured Tawk-related event shown in the timeline. */
 export interface TimelineEvent {
 	id: string;
 	time: number;
 	tabId: number;
 	source: EventSource;
-	/** Chrome's request type (`script`, `xmlhttprequest`…), or the name the page hook gave the event. */
 	kind: string;
 	url?: string;
 	status?: number;
@@ -36,32 +33,6 @@ export interface PageEventMessage {
 	event: PageEvent;
 }
 
-/** Request from the side panel to diagnose a tab. */
-export interface DiagnoseRequest {
-	type: 'tawk-doctor:diagnose';
-	tabId: number;
-	environment: TawkEnvironment;
-	/** Reload the page first, so requests and sockets are captured from the start. */
-	reloadFirst: boolean;
-}
-
-/** Request from the side panel to drop a tab's findings and timeline. */
-export interface ClearRequest {
-	type: 'tawk-doctor:clear';
-	tabId: number;
-}
-
-/**
- * Checks whether an unknown runtime message has a given type.
- *
- * @param message - Message received by the background worker.
- * @param type - Message type to look for.
- * @returns True when the message carries that type.
- */
-function hasType(message: unknown, type: string): message is Record<string, unknown> {
-	return typeof message === 'object' && message !== null && (message as { type?: unknown }).type === type;
-}
-
 /**
  * Checks whether an unknown runtime message is a page event message.
  *
@@ -69,7 +40,18 @@ function hasType(message: unknown, type: string): message is Record<string, unkn
  * @returns True when the message carries a page event.
  */
 export function isPageEventMessage(message: unknown): message is PageEventMessage {
-	return hasType(message, 'tawk-doctor:page-event') && typeof message.event === 'object';
+	return (
+		typeof message === 'object' &&
+		message !== null &&
+		(message as { type?: unknown }).type === 'tawk-doctor:page-event' &&
+		typeof (message as { event?: unknown }).event === 'object'
+	);
+}
+
+/** Request from the side panel to diagnose a tab. */
+export interface DiagnoseRequest {
+	type: 'tawk-doctor:diagnose';
+	tabId: number;
 }
 
 /**
@@ -79,15 +61,9 @@ export function isPageEventMessage(message: unknown): message is PageEventMessag
  * @returns True when the message asks for a diagnosis.
  */
 export function isDiagnoseRequest(message: unknown): message is DiagnoseRequest {
-	return hasType(message, 'tawk-doctor:diagnose') && isTawkEnvironment(message.environment);
-}
-
-/**
- * Checks whether an unknown runtime message is a clear request.
- *
- * @param message - Message received by the background worker.
- * @returns True when the message asks to clear a tab.
- */
-export function isClearRequest(message: unknown): message is ClearRequest {
-	return hasType(message, 'tawk-doctor:clear');
+	return (
+		typeof message === 'object' &&
+		message !== null &&
+		(message as { type?: unknown }).type === 'tawk-doctor:diagnose'
+	);
 }

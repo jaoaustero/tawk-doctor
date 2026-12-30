@@ -1,91 +1,45 @@
-import { reloadAndCapture } from '@/src/diagnosis/capture';
-import { buildLoadPath } from '@/src/diagnosis/load-path';
-import { runRules } from '@/src/diagnosis/run';
 import { fetchWidgetSettings } from '@/src/diagnosis/settings';
-import { readSnapshot } from '@/src/diagnosis/snapshot';
+import { collectSnapshot } from '@/src/diagnosis/snapshot';
+import { buildChecks, runRules } from '@/src/diagnosis/run';
 import type { DiagnosisReport, SettingsResult, Snapshot } from '@/src/diagnosis/types';
-import { eventsForEnvironment } from '@/src/event-log';
-import { readTimeline } from '@/src/event-store';
-import { redact } from '@/src/redact';
-import type { TawkEnvironment } from '@/src/tawk-hosts';
-import type { DiagnoseRequest } from '@/src/types';
-
-/**
- * Loads settings for the widget on the page, unless the page belongs to the other environment.
- *
- * @param environment - Environment under test.
- * @param snapshot - Page state with the property and widget ids.
- * @returns The settings, or why they were not loaded.
- */
-async function loadSettings(environment: TawkEnvironment, snapshot: Snapshot): Promise<SettingsResult> {
-	if (snapshot.environment !== null && snapshot.environment !== environment) {
-		return { status: 'skipped', reason: `The page uses ${snapshot.environment}` };
-	}
-	if (snapshot.propertyId === null || snapshot.widgetId === null) {
-		return { status: 'skipped', reason: 'No property and widget id' };
-	}
-
-	return fetchWidgetSettings(environment, snapshot.propertyId, snapshot.widgetId);
-}
-
-/**
- * Reads which page a tab shows.
- *
- * @param tabId - Chrome tab to read.
- * @returns The page, or null when the tab is gone.
- */
-function readPage(tabId: number): Promise<chrome.webNavigation.GetFrameResultDetails | null | undefined> {
-	return chrome.webNavigation.getFrame({ tabId, frameId: 0 });
-}
+import { timelineKey } from '@/src/event-store';
+import type { TimelineEvent } from '@/src/types';
 
 /**
  * Reads the widget state of a tab, then runs every rule against it.
  *
- * @param request - Tab, environment and whether to reload the page first.
- * @returns The report, a report with an error when the page cannot be read, or null when the page is gone by now.
+ * @param tabId - Chrome tab to diagnose.
+ * @returns The report, or a report with an error when the page cannot be inspected.
  */
-export async function diagnoseTab({
-	tabId,
-	environment,
-	reloadFirst,
-}: DiagnoseRequest): Promise<DiagnosisReport | null> {
+export async function diagnoseTab(tabId: number): Promise<DiagnosisReport> {
+	const tab = await chrome.tabs.get(tabId);
+	const url = tab.url ?? '';
+	const generatedAt = Date.now();
+
+	let snapshot: Snapshot;
+
 	try {
-		if (reloadFirst) await reloadAndCapture(tabId, environment);
+		const [injection] = await chrome.scripting.executeScript({
+			target: { tabId },
+			world: 'MAIN',
+			func: collectSnapshot,
+		});
 
-		if ((await readPage(tabId))?.errorOccurred) {
-			throw new Error('The browser shows an error page instead of the site.');
-		}
-
-		const { documentId, snapshot } = await readSnapshot(tabId);
-		const settings = await loadSettings(environment, snapshot);
-		const events = eventsForEnvironment(await readTimeline(tabId), environment);
-		const { url } = await chrome.tabs.get(tabId);
-		const page = await readPage(tabId);
-
-		// The user opened another page while the settings loaded. The results would show up there.
-		if (page?.documentId !== documentId) return null;
-
-		const ctx = { environment, snapshot, events, settings };
-
-		return {
-			generatedAt: Date.now(),
-			url: redact(url ?? ''),
-			environment,
-			findings: runRules(ctx),
-			path: buildLoadPath(ctx),
-			snapshot,
-			settings,
-		};
+		snapshot = injection.result as Snapshot;
 	} catch (error) {
-		const tab = await chrome.tabs.get(tabId).catch(() => null);
-
-		return (
-			tab && {
-				generatedAt: Date.now(),
-				url: redact(tab.url ?? ''),
-				environment,
-				error: error instanceof Error ? error.message : String(error),
-			}
-		);
+		return { generatedAt, url, findings: [], checks: [], error: `Cannot inspect this page: ${String(error)}` };
 	}
+
+	const key = timelineKey(tabId);
+	const stored = await chrome.storage.session.get(key);
+	const events = (stored[key] as TimelineEvent[] | undefined) ?? [];
+
+	const settings: SettingsResult =
+		snapshot.propertyId && snapshot.widgetId ?
+			await fetchWidgetSettings(snapshot.propertyId, snapshot.widgetId)
+		:	{ status: 'skipped', reason: 'Property or widget id missing' };
+
+	const ctx = { snapshot, events, settings };
+
+	return { generatedAt, url, findings: runRules(ctx), checks: buildChecks(ctx), snapshot, settings };
 }

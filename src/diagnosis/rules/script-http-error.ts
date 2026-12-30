@@ -1,50 +1,33 @@
-import { severityOf } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
-import { failedRequests, isSocketEvent } from '@/src/event-log';
-import { parseEmbedUrl } from '@/src/tawk-hosts';
 
-/** Endpoints covered by the settings and session rules. */
+/** Endpoints with their own rules, so they are not reported here. */
 const OWN_RULE_PATHS = ['/v1/widget-settings', '/v1/session/start'];
 
 /**
- * Reports Tawk files that failed with an HTTP or network error.
+ * Reports Tawk requests that returned an HTTP error status.
  *
  * @param ctx - Rule context.
- * @returns A finding listing the failed files, or one that says the embed points to no widget.
+ * @returns A finding listing the failing requests.
  */
-export const scriptHttpError: Rule = ({ events, snapshot }) => {
-	const failed = failedRequests(events).filter(
+export const scriptHttpError: Rule = ({ events }) => {
+	const failed = events.filter(
 		(event) =>
-			!isSocketEvent(event) &&
-			!event.detail?.includes('BLOCKED') &&
+			event.source === 'network' &&
+			event.status !== undefined &&
+			event.status >= 400 &&
 			!OWN_RULE_PATHS.some((path) => event.url?.includes(path)),
 	);
 
 	if (failed.length === 0) return [];
 
-	const evidence = failed.map((event) => {
-		return `${event.detail ?? `HTTP ${event.status}`}: ${event.url ?? 'unknown URL'}`;
-	});
-
-	if (failed.some((event) => event.status === 404 && event.url !== undefined && parseEmbedUrl(event.url) !== null)) {
-		return [
-			{
-				id: 'widget-not-found',
-				severity: 'error',
-				title: 'The embed code points to a widget that does not exist',
-				why: 'Tawk has no widget with this property and widget ID. Copy the code from the dashboard again.',
-				evidence,
-			},
-		];
-	}
-
 	return [
 		{
 			id: 'script-http-error',
-			severity: severityOf(snapshot),
-			title: 'A Tawk file could not be loaded',
-			why: 'A server error, DNS problem or firewall stopped it, so part of the widget may be missing.',
-			evidence,
+			severity: 'error',
+			title: 'A Tawk script or resource returned an HTTP error',
+			why: 'The file could not be served, so part of the widget may not load. Check the network and the Tawk status.',
+			evidence: failed.map((event) => `HTTP ${event.status}: ${event.url ?? 'unknown url'}`),
+			kbTags: ['network', 'firewall'],
 		},
 	];
 };

@@ -1,293 +1,171 @@
-import { useState } from 'react';
-import CopyButton from '@/entrypoints/sidepanel/CopyButton';
-import Findings, { type Headline } from '@/entrypoints/sidepanel/Findings';
-import { useActiveTab, useCopy, usePageIdentity, useSessionValue } from '@/entrypoints/sidepanel/hooks';
-import Segmented from '@/entrypoints/sidepanel/Segmented';
+import { useEffect, useState } from 'react';
+import Findings from '@/entrypoints/sidepanel/Findings';
 import Settings from '@/entrypoints/sidepanel/Settings';
 import Timeline from '@/entrypoints/sidepanel/Timeline';
-import { buildLoadPath } from '@/src/diagnosis/load-path';
+import { timelineKey } from '@/src/event-store';
 import type { DiagnosisReport } from '@/src/diagnosis/types';
-import { eventsForEnvironment } from '@/src/event-log';
-import { reportKey, timelineKey } from '@/src/event-store';
-import { markdownToHtml } from '@/src/markdown-html';
 import { buildMarkdownReport } from '@/src/report';
-import { ENVIRONMENTS, type TawkEnvironment } from '@/src/tawk-hosts';
-import type { ClearRequest, DiagnoseRequest, TimelineEvent } from '@/src/types';
-import { verdictOf } from '@/src/verdict';
+import type { DiagnoseRequest, TimelineEvent } from '@/src/types';
 
-const VIEWS = ['findings', 'settings', 'timeline'] as const;
+type View = 'findings' | 'settings' | 'timeline';
 
-type View = (typeof VIEWS)[number];
-
-const ENVIRONMENT_OPTIONS = (['staging', 'production'] as const).map((value) => ({
-	value,
-	label: ENVIRONMENTS[value].label,
-}));
-
-const SHARE_LABELS = {
-	idle: 'Share report',
-	copied: 'Copied, ready to paste in Slack',
-	failed: 'Copy failed, try again',
-};
+const VIEWS: { id: View; label: string }[] = [
+	{ id: 'findings', label: 'Findings' },
+	{ id: 'settings', label: 'Settings' },
+	{ id: 'timeline', label: 'Timeline' },
+];
 
 /**
- * Reads the host of a page the extension can check.
+ * Checks whether a runtime response is a diagnosis report.
  *
- * @param tab - Tab to read. A tab that opens a link has no address yet, only a pending one.
- * @returns The host, the word "Local file", or null for Chrome's own pages.
+ * @param value - Response from the background worker.
+ * @returns True when the value looks like a report.
  */
-function siteOf(tab: chrome.tabs.Tab | null): string | null {
-	const url = tab?.url || tab?.pendingUrl;
-
-	if (!url || !URL.canParse(url)) return null;
-
-	const { protocol, host } = new URL(url);
-
-	if (protocol === 'file:') return 'Local file';
-
-	return protocol === 'http:' || protocol === 'https:' ? host : null;
+function isReport(value: unknown): value is DiagnosisReport {
+	return typeof value === 'object' && value !== null && Array.isArray((value as DiagnosisReport).checks);
 }
 
 /**
- * Side panel: runs a diagnosis for the active tab, and shows and shares what it found.
+ * Side panel: runs diagnosis for the active tab and shows findings, settings or the raw timeline.
  *
  * @returns The side panel.
  */
 export default function App() {
-	const tab = useActiveTab();
-	const tabId = tab?.id ?? -1;
-	const site = siteOf(tab);
-	const siteKey = `${tabId} ${site}`;
-
-	const capturedEvents = useSessionValue<TimelineEvent[]>(timelineKey(tabId)) ?? [];
-	const lastReport = useSessionValue<DiagnosisReport>(reportKey(tabId));
-	const pageIdentity = usePageIdentity(tab, siteKey, capturedEvents.length > 0);
-
-	const [choice, setChoice] = useState<{ siteKey: string; environment: TawkEnvironment }>();
-	const [reloadFirst, setReloadFirst] = useState(true);
-	const [runningTabs, setRunningTabs] = useState<number[]>([]);
+	const [tabId, setTabId] = useState<number | null>(null);
+	const [events, setEvents] = useState<TimelineEvent[]>([]);
+	const [report, setReport] = useState<DiagnosisReport | null>(null);
+	const [running, setRunning] = useState(false);
+	const [copied, setCopied] = useState(false);
 	const [view, setView] = useState<View>('findings');
-	const [shareState, share] = useCopy();
 
-	// The page decides the environment until the user picks one for this site.
-	const environment =
-		choice?.siteKey === siteKey ?
-			choice.environment
-		:	(pageIdentity?.environment ?? choice?.environment ?? 'production');
-	const events = eventsForEnvironment(capturedEvents, environment);
-	const report = lastReport?.environment === environment ? lastReport : undefined;
-	const results = report && !('error' in report) ? report : undefined;
-	const identity = results?.snapshot ?? pageIdentity;
-	const isRunning = runningTabs.includes(tabId);
+	useEffect(() => {
+		const syncActiveTab = () => {
+			void chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+				setTabId(tab?.id ?? null);
+				setReport(null);
+			});
+		};
 
-	const run = (target: TawkEnvironment) => {
-		const request: DiagnoseRequest = { type: 'tawk-doctor:diagnose', tabId, environment: target, reloadFirst };
+		syncActiveTab();
+		chrome.tabs.onActivated.addListener(syncActiveTab);
 
-		// Keeps the results on screen if the page turns out to use the other environment.
-		setChoice({ siteKey, environment: target });
-		setView('findings');
-		setRunningTabs((tabs) => [...tabs, tabId]);
-		void chrome.runtime.sendMessage(request).finally(() => {
-			setRunningTabs((tabs) => tabs.filter((id) => id !== tabId));
+		return () => chrome.tabs.onActivated.removeListener(syncActiveTab);
+	}, []);
+
+	useEffect(() => {
+		if (tabId === null) return;
+
+		const key = timelineKey(tabId);
+
+		void chrome.storage.session.get(key).then((stored) => {
+			setEvents((stored[key] as TimelineEvent[] | undefined) ?? []);
+		});
+
+		const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+			if (area !== 'session' || !(key in changes)) return;
+
+			setEvents((changes[key].newValue as TimelineEvent[] | undefined) ?? []);
+		};
+
+		chrome.storage.onChanged.addListener(onChanged);
+
+		return () => chrome.storage.onChanged.removeListener(onChanged);
+	}, [tabId]);
+
+	const runDiagnosis = () => {
+		if (tabId === null) return;
+
+		setRunning(true);
+
+		const request: DiagnoseRequest = { type: 'tawk-doctor:diagnose', tabId };
+
+		void chrome.runtime.sendMessage(request).then((response: unknown) => {
+			setRunning(false);
+			setReport(isReport(response) ? response : null);
 		});
 	};
 
-	const clear = () => {
-		const request: ClearRequest = { type: 'tawk-doctor:clear', tabId };
-
-		void chrome.runtime.sendMessage(request);
-	};
-
-	const shareReport = () => {
+	const copyReport = () => {
 		if (!report) return;
 
-		const markdown = buildMarkdownReport(report, events);
-
-		share(markdown, markdownToHtml(markdown));
+		void navigator.clipboard.writeText(buildMarkdownReport(report, events)).then(() => {
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1500);
+		});
 	};
 
-	const headline = ((): Headline => {
-		if (isRunning) {
-			return {
-				tone: 'neutral',
-				title: tab?.status === 'loading' ? 'Reloading the page' : 'Watching the widget start',
-				detail: `${events.length} Tawk call${events.length === 1 ? '' : 's'} captured`,
-			};
-		}
-		if (report) return verdictOf(report);
-
-		return {
-			tone: 'neutral',
-			title: 'Ready to check',
-			detail: 'Follows the widget from its embed code to the page, and shows where it stops.',
-		};
-	})();
-
-	const counts: Record<View, number> = {
-		findings: results?.findings.length ?? 0,
-		settings: 0,
-		timeline: events.length,
+	const reloadAndCapture = () => {
+		if (tabId !== null) void chrome.tabs.reload(tabId);
 	};
 
-	if (tab && site === null) {
-		return (
-			<main className='p-4 font-sans text-sm text-ink'>
-				<h1 className='sr-only'>Tawk Doctor</h1>
-				<p className='text-muted'>
-					Chrome does not let extensions read this page. Open the site that has the widget, then check it from
-					here.
-				</p>
-			</main>
-		);
-	}
+	const clearTimeline = () => {
+		if (tabId !== null) void chrome.storage.session.remove(timelineKey(tabId));
+	};
+
+	const tabClass = (active: boolean) =>
+		`rounded px-3 py-1 ${active ? 'bg-slate-900 text-white' : 'border border-slate-300 hover:bg-slate-100'}`;
 
 	return (
-		<main className='flex min-h-screen flex-col bg-white font-sans text-sm text-ink'>
-			<header className='flex flex-col gap-3 px-4 pt-4 pb-2'>
-				{/* Chrome shows the extension's name and icon above the panel. */}
-				<h1 className='sr-only'>Tawk Doctor</h1>
-
-				<section
-					aria-label='This page'
-					className='rounded-xl border border-line px-3 py-2.5'>
-					<p className='truncate text-base font-semibold'>{site}</p>
-					{identity?.propertyId || identity?.widgetId ?
-						<dl className='mt-1 grid grid-cols-[auto_1fr] items-center gap-x-2'>
-							{(['property', 'widget'] as const).map((name) => {
-								const id = identity[`${name}Id`];
-
-								return (
-									<div
-										key={name}
-										className='contents'>
-										<dt className='text-xs text-muted capitalize'>{name} ID</dt>
-										<dd className='flex min-w-0'>
-											{id ?
-												<CopyButton
-													name={`${name} ID`}
-													text={id}
-												/>
-											:	<span className='px-1.5 py-1 text-xs'>Missing</span>}
-										</dd>
-									</div>
-								);
-							})}
-						</dl>
-					:	<p className='mt-1 text-xs text-muted'>
-							{tab?.status === 'loading' ? 'Loading the page' : 'No Tawk widget found on this page'}
-						</p>
-					}
-				</section>
-
-				<div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
-					<Segmented
-						legend='Environment to check'
-						options={ENVIRONMENT_OPTIONS}
-						value={environment}
-						onChange={(value) => setChoice({ siteKey, environment: value })}
-						disabled={isRunning}
-					/>
-					<label className='flex items-center gap-2 text-muted'>
-						<input
-							type='checkbox'
-							checked={reloadFirst}
-							onChange={(event) => setReloadFirst(event.target.checked)}
-							className='size-4 accent-action'
-						/>
-						Reload page first
-					</label>
+		<main className='flex min-h-screen flex-col gap-3 bg-white p-4 font-sans text-sm text-slate-800'>
+			<header className='flex flex-col gap-2'>
+				<div className='flex items-center justify-between'>
+					<h1 className='text-base font-semibold'>Tawk Doctor</h1>
+					<div className='flex gap-2'>
+						<button
+							type='button'
+							onClick={runDiagnosis}
+							disabled={tabId === null || running}
+							className='rounded bg-slate-900 px-3 py-1 text-white hover:bg-slate-700 disabled:opacity-50'>
+							{running ? 'Running…' : 'Run diagnosis'}
+						</button>
+						<button
+							type='button'
+							onClick={copyReport}
+							disabled={!report}
+							className='rounded border border-slate-300 px-3 py-1 hover:bg-slate-100 disabled:opacity-50'>
+							{copied ? 'Copied' : 'Copy report'}
+						</button>
+					</div>
 				</div>
-
-				<div className='flex gap-2'>
+				<div className='flex gap-2 text-xs'>
 					<button
 						type='button'
-						onClick={() => run(environment)}
-						disabled={isRunning}
-						className='flex-1 rounded-lg bg-action px-4 py-2 text-base font-semibold text-white hover:bg-action-strong disabled:opacity-60'>
-						{isRunning ? 'Checking…' : 'Run diagnosis'}
+						onClick={reloadAndCapture}
+						disabled={tabId === null}
+						className='rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-50'>
+						Reload &amp; capture
 					</button>
 					<button
 						type='button'
-						onClick={clear}
-						disabled={isRunning || (!lastReport && capturedEvents.length === 0)}
-						className='rounded-lg border border-line px-4 py-2 text-base font-semibold hover:bg-wash disabled:text-muted disabled:opacity-60'>
-						Clear
+						onClick={clearTimeline}
+						disabled={tabId === null}
+						className='rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 disabled:opacity-50'>
+						Clear timeline
 					</button>
 				</div>
 			</header>
 
-			<div
-				role='tablist'
-				aria-label='Results'
-				className='sticky top-0 z-10 flex gap-5 border-b border-line bg-white px-4'>
-				{VIEWS.map((item, index) => (
+			<nav
+				className='flex gap-2 text-xs'
+				aria-label='Views'>
+				{VIEWS.map((item) => (
 					<button
-						key={item}
-						id={`tab-${item}`}
+						key={item.id}
 						type='button'
-						role='tab'
-						aria-selected={view === item}
-						aria-controls='results'
-						tabIndex={view === item ? 0 : -1}
-						onClick={() => setView(item)}
-						onKeyDown={(event) => {
-							const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-
-							if (step === undefined) return;
-
-							const next = VIEWS[(index + step + VIEWS.length) % VIEWS.length];
-
-							setView(next);
-							document.getElementById(`tab-${next}`)?.focus();
-						}}
-						className='-mb-px border-b-2 border-transparent py-2.5 font-medium text-muted capitalize hover:text-ink aria-selected:border-action aria-selected:text-ink'>
-						{item}
-						{counts[item] > 0 && (
-							<span className='ml-1.5 rounded-full bg-wash px-1.5 py-0.5 text-xs'>{counts[item]}</span>
-						)}
+						aria-pressed={view === item.id}
+						onClick={() => setView(item.id)}
+						className={tabClass(view === item.id)}>
+						{item.id === 'timeline' ? `${item.label} (${events.length})` : item.label}
 					</button>
 				))}
-			</div>
+			</nav>
 
-			<div
-				id='results'
-				role='tabpanel'
-				aria-labelledby={`tab-${view}`}
-				className='flex-1 px-4 py-4'>
-				{view === 'findings' && (
-					<Findings
-						headline={headline}
-						path={isRunning || !results ? buildLoadPath({ events: isRunning ? events : [] }) : results.path}
-						findings={isRunning || !results ? [] : results.findings}
-						state={
-							isRunning ? 'running'
-							: results ?
-								'done'
-							:	'idle'
-						}
-						pageEnvironment={identity?.environment ?? null}
-						onSwitch={run}
-					/>
-				)}
-				{view === 'settings' && <Settings settings={results?.settings} />}
-				{view === 'timeline' && <Timeline events={events} />}
-			</div>
-
-			{report && !isRunning && (
-				<footer className='sticky bottom-0 border-t border-line bg-white px-4 py-3'>
-					<button
-						type='button'
-						onClick={shareReport}
-						className='w-full rounded-lg border border-action px-4 py-2 text-base font-semibold text-action hover:bg-good-wash'>
-						{SHARE_LABELS[shareState]}
-					</button>
-					<span
-						role='status'
-						className='sr-only'>
-						{shareState !== 'idle' && SHARE_LABELS[shareState]}
-					</span>
-				</footer>
-			)}
+			{view === 'findings' &&
+				(report ?
+					<Findings report={report} />
+				:	<p className='text-slate-500'>Press Run diagnosis to check this page.</p>)}
+			{view === 'settings' && <Settings settings={report?.settings} />}
+			{view === 'timeline' && <Timeline events={events} />}
 		</main>
 	);
 }

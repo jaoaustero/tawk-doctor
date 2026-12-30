@@ -1,20 +1,7 @@
-import type { Finding, HideReason, Rule, SurfaceSnapshot } from '@/src/diagnosis/types';
-
-const SURFACE_NAMES: Record<SurfaceSnapshot['id'], string> = {
-	'min-widget': 'launcher',
-	'max-widget': 'chat window',
-};
-
-const REASONS: Record<HideReason, string> = {
-	display: 'display: none',
-	visibility: 'visibility: hidden',
-	opacity: 'opacity: 0',
-	size: 'no width or height',
-	offscreen: 'outside the window',
-};
+import type { Finding, Rule } from '@/src/diagnosis/types';
 
 /**
- * Reports a launcher or chat window hidden or covered by the page, ignoring the widget's own hiding.
+ * Reports surfaces hidden or covered by the page's CSS, ignoring the widget's own hiding.
  *
  * @param ctx - Rule context.
  * @returns Findings for each hidden or covered surface.
@@ -22,24 +9,28 @@ const REASONS: Record<HideReason, string> = {
 export const hiddenByHostCss: Rule = ({ snapshot }) => {
 	const findings: Finding[] = [];
 
-	for (const { id, hiddenBy, coveredBy } of snapshot.surfaces) {
-		if (hiddenBy && !hiddenBy.setByWidget) {
+	for (const surface of snapshot.surfaces) {
+		if (!surface.present) continue;
+
+		if (surface.hiddenBy && !surface.hiddenBy.setByWidget) {
 			findings.push({
 				id: 'hidden-by-host-css',
 				severity: 'error',
-				title: `The site's CSS hides the ${SURFACE_NAMES[id]}`,
-				why: 'The widget is on the page, but a style on the site keeps it out of sight.',
-				evidence: [`${hiddenBy.element}: ${REASONS[hiddenBy.reason]}`],
+				title: `${surface.id} is hidden by the page`,
+				why: `A style on the page hides the widget (${surface.hiddenBy.reason}).`,
+				evidence: [`${surface.hiddenBy.element}: ${surface.hiddenBy.reason}`],
+				kbTags: ['widget-visibility', 'custom-css'],
 			});
 		}
 
-		if (coveredBy) {
+		if (surface.coveredBy) {
 			findings.push({
-				id: 'covered-by-element',
+				id: 'hidden-by-host-css',
 				severity: 'warn',
-				title: `Something covers the ${SURFACE_NAMES[id]}`,
-				why: 'Another element sits on top of it, so visitors cannot click it.',
-				evidence: [`Covered by ${coveredBy}`],
+				title: `${surface.id} is covered by another element`,
+				why: 'Another element sits on top of the widget, so visitors cannot click it.',
+				evidence: [`covered by ${surface.coveredBy}`],
+				kbTags: ['widget-visibility', 'z-index'],
 			});
 		}
 	}

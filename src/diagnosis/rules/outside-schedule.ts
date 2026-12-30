@@ -19,9 +19,10 @@ export const outsideSchedule: Rule = ({ events, settings }) => {
 			{
 				id: 'outside-schedule',
 				severity: 'warn',
-				title: 'The schedule is on but has no hours',
-				why: 'Without hours, the schedule keeps the page offline all the time.',
+				title: 'Schedule is on but has no hours set',
+				why: 'With no slots the scheduler keeps the page offline at all times.',
 				evidence: ['scheduler.enabled: true', 'slots: 0'],
+				kbTags: ['schedule'],
 			},
 		];
 	}
@@ -32,9 +33,10 @@ export const outsideSchedule: Rule = ({ events, settings }) => {
 		{
 			id: 'outside-schedule',
 			severity: 'warn',
-			title: 'The schedule has the widget offline right now',
-			why: 'The current time is outside the hours set in the Widget Scheduler.',
+			title: 'Outside scheduled hours, so the widget shows as offline',
+			why: 'The schedule is enabled and the current time is not inside any slot.',
 			evidence: [`slots: ${slots.length}`, `clock: ${timezone ? 'account timezone' : 'browser timezone'}`],
+			kbTags: ['schedule'],
 		},
 	];
 };

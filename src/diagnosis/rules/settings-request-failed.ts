@@ -1,20 +1,15 @@
-import { SETTINGS_PATH, settingsOutcome } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 
 /**
- * Reports widget settings that could not be loaded.
+ * Reports a widget-settings request that failed.
  *
  * @param ctx - Rule context.
- * @returns A finding that tells ids Tawk turned down from a service that failed.
+ * @returns A finding when the settings request failed.
  */
-export const settingsRequestFailed: Rule = ({ events, settings }) => {
-	const outcome = settingsOutcome({ events, settings });
+export const settingsRequestFailed: Rule = ({ settings }) => {
+	if (settings.status !== 'error') return [];
 
-	if (outcome.status !== 'fail') return [];
-
-	const isRefused =
-		(settings.status === 'error' && settings.refused) ||
-		events.some((event) => event.kind === 'request-refused' && event.url?.includes(SETTINGS_PATH));
+	const likelyIds = settings.httpStatus === 400 || settings.httpStatus === 404;
 
 	return [
 		{
@@ -22,10 +17,11 @@ export const settingsRequestFailed: Rule = ({ events, settings }) => {
 			severity: 'error',
 			title: 'Widget settings could not be loaded',
 			why:
-				isRefused ?
-					'Tawk turned down this property or widget ID. The widget does not start without its settings.'
-				:	'The settings service did not answer as it should. The widget does not start without its settings.',
-			evidence: [`widget-settings: ${outcome.detail}`],
+				likelyIds ?
+					'The settings service rejected the property or widget id. Check the embed code.'
+				:	'The settings service could not be reached. The widget may not render.',
+			evidence: [settings.error],
+			kbTags: ['embed-code', 'widget-id', 'network'],
 		},
 	];
 };
