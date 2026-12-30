@@ -7,6 +7,7 @@ const SETTINGS_URL = 'https://va.tawk.to/v1/widget-settings';
 type Listener = (details: object) => void;
 
 let stored: Record<string, unknown>;
+let accepted: boolean;
 let network: Record<'start' | 'complete' | 'fail', Listener>;
 
 /** Waits until the writes that a listener started are done. */
@@ -14,12 +15,14 @@ const settle = () => recordEvent(makeEvent({ tabId: 99 }));
 
 beforeEach(() => {
 	stored = {};
+	accepted = true;
 	network = {} as typeof network;
 
 	const listenTo = (name: keyof typeof network) => ({ addListener: (fn: Listener) => (network[name] = fn) });
 
 	vi.stubGlobal('chrome', {
 		storage: {
+			local: { get: (key: string) => Promise.resolve({ [key]: accepted }) },
 			session: {
 				get: (key: string) => Promise.resolve({ [key]: stored[key] }),
 				set: (values: object) => Promise.resolve(Object.assign(stored, values)),
@@ -85,6 +88,18 @@ describe('watchNetwork', () => {
 		await settle();
 
 		expect(await readTimeline(1)).toEqual([]);
+	});
+});
+
+describe('recordEvent', () => {
+	it('Should record nothing until the user agreed', async () => {
+		accepted = false;
+		await recordEvent(makeEvent({ tabId: 1 }));
+		expect(await readTimeline(1)).toEqual([]);
+
+		accepted = true;
+		await recordEvent(makeEvent({ tabId: 1 }));
+		expect(await readTimeline(1)).toHaveLength(1);
 	});
 });
 

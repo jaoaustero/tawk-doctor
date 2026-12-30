@@ -1,3 +1,4 @@
+import { hasConsent } from '@/src/consent';
 import type { DiagnosisReport } from '@/src/diagnosis/types';
 import { appendCapped } from '@/src/event-log';
 import type { TimelineEvent } from '@/src/types';
@@ -52,13 +53,15 @@ export async function readTimeline(tabId: number): Promise<TimelineEvent[]> {
 }
 
 /**
- * Appends an event to its tab's timeline.
+ * Appends an event to its tab's timeline. Drops it until the user agreed to what the extension reads.
  *
  * @param event - Event to store.
  * @returns Promise that resolves once the write finishes.
  */
 export function recordEvent(event: TimelineEvent): Promise<void> {
 	return enqueue(async () => {
+		if (!(await hasConsent())) return;
+
 		const events = appendCapped(await readTimeline(event.tabId), event);
 
 		await chrome.storage.session.set({ [timelineKey(event.tabId)]: events });

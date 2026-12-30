@@ -44,6 +44,9 @@ evidence and Help Center articles.
 - **Timeline:** Tawk requests, socket events, console errors and CSP violations. Clears itself when the page changes.
 - **Share report:** copies the report as Markdown, and as HTML for editors such as Slack that keep pasted formatting.
 
+The first time the panel opens, it explains what the extension reads. Nothing is recorded until the user agrees, as the
+Chrome Web Store requires.
+
 Session and visitor ids are removed before anything is stored, shown or shared.
 
 ## Causes it recognizes
