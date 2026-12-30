@@ -13,6 +13,9 @@ interface OpenRequest {
 /** Open requests by Chrome's request id. Kept in memory, because they only matter while a check is running. */
 const openRequests = new Map<string, OpenRequest>();
 
+/** Addresses of the sockets each tab tried to open. */
+const startedSockets = new Map<number, Set<string>>();
+
 /** Requests that were open when their page went away. How they end says nothing about the page that replaced it. */
 const abandonedRequests = new Set<string>();
 
@@ -20,7 +23,11 @@ const abandonedRequests = new Set<string>();
 export function watchNetwork(): void {
 	chrome.webRequest.onBeforeRequest.addListener(
 		({ requestId, tabId, type, url }) => {
-			if (tabId >= 0) openRequests.set(requestId, { tabId, kind: type, url, startedAt: Date.now() });
+			if (tabId < 0) return undefined;
+
+			openRequests.set(requestId, { tabId, kind: type, url, startedAt: Date.now() });
+
+			if (type === 'websocket') startedSockets.set(tabId, (startedSockets.get(tabId) ?? new Set()).add(url));
 
 			return undefined;
 		},
@@ -65,11 +72,25 @@ export function openRequestsOf(tabId: number, environment: TawkEnvironment): Ope
 }
 
 /**
+ * Checks whether Chrome let a socket connect. The page's Content Security Policy stops one before that, and Chrome
+ * reports nothing then, because the call comes from the extension's page hook.
+ *
+ * @param tabId - Chrome tab id.
+ * @param url - Address of the socket.
+ * @returns True when the connection was tried.
+ */
+export function isSocketStarted(tabId: number, url: string): boolean {
+	return startedSockets.get(tabId)?.has(url) === true;
+}
+
+/**
  * Stops following a tab's open requests, because another page takes its place.
  *
  * @param tabId - Chrome tab id.
  */
 export function abandonRequests(tabId: number): void {
+	startedSockets.delete(tabId);
+
 	for (const [requestId, request] of openRequests) {
 		if (request.tabId !== tabId) continue;
 

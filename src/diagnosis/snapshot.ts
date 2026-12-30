@@ -127,9 +127,10 @@ function collectState(): WidgetState {
 	 * Finds what hides an iframe: a style on it or an ancestor, a zero size, or a position outside the window.
 	 *
 	 * @param frame - Iframe to check.
+	 * @param root - Element the widget renders all its surfaces in.
 	 * @returns The hiding element and the reason, or null when the iframe can be seen.
 	 */
-	const findHidden = (frame: Element): SurfaceSnapshot['hiddenBy'] => {
+	const findHidden = (frame: Element, root: Element | null): SurfaceSnapshot['hiddenBy'] => {
 		for (let el: Element | null = frame; el; el = el.parentElement) {
 			const style = window.getComputedStyle(el);
 			const reason: HideReason | null =
@@ -141,12 +142,19 @@ function collectState(): WidgetState {
 			if (reason) {
 				const inline = (el as HTMLElement).style;
 				const isInline = inline.display === 'none' && inline.getPropertyPriority('display') === 'important';
+				// A widget that starts hidden has it in its own style tag. The site cannot know the id, which is random.
+				const isInOwnStyle =
+					el === root &&
+					reason === 'display' &&
+					Array.from(document.querySelectorAll('style')).some(({ textContent }) => {
+						return textContent.trim().startsWith(`#${el.id} `) && /display:\s*none/.test(textContent);
+					});
 
 				// Older builds hide with a class instead of an inline style.
 				return {
 					element: describe(el),
 					reason,
-					setByWidget: isInline || el.classList.contains('widget-hidden'),
+					setByWidget: isInline || isInOwnStyle || el.classList.contains('widget-hidden'),
 				};
 			}
 		}
@@ -172,11 +180,11 @@ function collectState(): WidgetState {
 
 		if (!frame) return { id, present: false, hiddenBy: null, coveredBy: null };
 
-		const hiddenBy = findHidden(frame);
+		const owner = mount ?? frame;
+		const hiddenBy = findHidden(frame, owner.parentElement);
 		const rect = frame.getBoundingClientRect();
 		const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
 		// Tawk's own bubble and preview may overlap the launcher.
-		const owner = mount ?? frame;
 		// Directly in the body, the parent would hold everything on the page.
 		const root = owner.parentElement === document.body ? owner : owner.parentElement;
 		const isCovered = hiddenBy === null && top !== null && !root?.contains(top);

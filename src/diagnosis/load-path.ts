@@ -59,6 +59,7 @@ export interface LoadPathInput {
 }
 
 const UNKNOWN: Outcome = { status: 'unknown', detail: '' };
+const BLOCKED_BY_CSP: Outcome = { status: 'fail', detail: 'Blocked by CSP' };
 
 /** API path of the settings request. */
 export const SETTINGS_PATH = '/v1/widget-settings';
@@ -126,6 +127,7 @@ function requestOutcome(events: TimelineEvent[], path: string): Outcome {
 	if (last.kind === 'server-error' || last.kind === 'request-refused') {
 		return { status: 'fail', detail: last.detail ?? 'Refused' };
 	}
+	if (last.kind === 'csp-violation') return BLOCKED_BY_CSP;
 	if (isFailedRequest(last)) return { status: 'fail', detail: last.detail ?? `HTTP ${last.status}` };
 
 	return { status: 'pass', detail: 'Loaded' };
@@ -161,7 +163,11 @@ export function connectionOutcome({ events, snapshot }: LoadPathInput): Outcome 
 	const attempts = events.filter((event) => isSocketEvent(event) && !isCancelled(event));
 	const last = attempts.at(-1);
 
-	if (!last) return UNKNOWN;
+	if (!last) {
+		const isBlocked = events.some(({ kind, url }) => kind === 'csp-violation' && url?.startsWith('wss:'));
+
+		return isBlocked ? BLOCKED_BY_CSP : UNKNOWN;
+	}
 	if (last.kind === 'socket-open') return { status: 'pass', detail: snapshot ? 'Opened, not ready' : 'Connected' };
 	if (last.kind === 'socket-close') return { status: 'fail', detail: `Closed, ${last.detail ?? 'no code'}` };
 

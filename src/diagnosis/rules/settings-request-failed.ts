@@ -13,6 +13,9 @@ export const settingsRequestFailed: Rule = ({ events, settings }) => {
 	if (outcome.status !== 'fail') return [];
 
 	const last = lastCall(events, SETTINGS_PATH);
+	// The rule for CSP covers it.
+	if (last?.kind === 'csp-violation') return [];
+
 	const isRefused = last?.kind === 'request-refused' || last?.status === 400 || last?.status === 404;
 
 	return [

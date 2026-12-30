@@ -2,7 +2,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { diagnoseTab, readPage } from '@/src/diagnosis/diagnose';
 import { createEvent } from '@/src/event-log';
 import { clearTab, recordEvent, saveReport } from '@/src/event-store';
-import { abandonRequests, watchNetwork } from '@/src/network-log';
+import { abandonRequests, isSocketStarted, watchNetwork } from '@/src/network-log';
 import { type DiagnoseRequest, isClearRequest, isDiagnoseRequest, isPageEventMessage } from '@/src/types';
 
 /** Last check started in each tab. The panel can be closed and opened again while an earlier one still runs. */
@@ -56,7 +56,15 @@ export default defineBackground(() => {
 
 			if (frameId === 0 && page !== undefined && page !== documentId) return;
 
-			void recordEvent(createEvent(tab.id, message.event));
+			const { kind, url = '' } = message.event;
+
+			if (kind !== 'socket-error') {
+				void recordEvent(createEvent(tab.id, message.event));
+			} else if (!isSocketStarted(tab.id, url)) {
+				void recordEvent(
+					createEvent(tab.id, { source: 'error', kind: 'csp-violation', url, detail: 'connect-src' }),
+				);
+			}
 
 			return;
 		}

@@ -63,9 +63,13 @@ function hookFetch(): void {
 
 	window.fetch = (...args: Parameters<typeof fetch>): Promise<Response> => {
 		const url = urlOf(args[0]);
-		const request = originalFetch(...args);
 
-		if (isTawkUrl(url) && WATCHED_PATHS.some((path) => url.includes(path))) {
+		if (!isTawkUrl(url)) return originalFetch(...args);
+
+		// Chrome reports no CSP violation for a call that comes from an extension's code, and bound to a promise it does not.
+		const request = Promise.resolve().then(originalFetch.bind(null, ...args));
+
+		if (WATCHED_PATHS.some((path) => url.includes(path))) {
 			// Failed requests and answers that are not JSON are visible in the request log.
 			request.then((response) => reportAnswer(url, response.clone())).catch(() => undefined);
 		}
@@ -102,8 +106,14 @@ function hookWebSocket(): void {
 			// A site's own class may override addEventListener, and is not ready to be called yet.
 			const listen: WebSocket['addEventListener'] = EventTarget.prototype.addEventListener.bind(socket);
 
-			// The background worker records sockets that never open, with the reason Chrome gives.
+			let isOpened = false;
+
+			// The background worker knows the reason, unless the page's CSP kept the socket from connecting at all.
+			listen('error', () => {
+				if (!isOpened) post({ source: 'network', kind: 'socket-error', url });
+			});
 			listen('open', () => {
+				isOpened = true;
 				post({ source: 'network', kind: 'socket-open', url });
 				listen('close', ({ code }) =>
 					post({ source: 'network', kind: 'socket-close', url, detail: `code ${code}` }),

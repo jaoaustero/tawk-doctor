@@ -30,6 +30,15 @@ describe('buildLoadPath', () => {
 		expect(path.slice(1).every((check) => check.status === 'unknown')).toBe(true);
 	});
 
+	it('Should show the steps that CSP blocks', () => {
+		const blocked = (url: string) =>
+			makeEvent({ source: 'error', kind: 'csp-violation', url, detail: 'connect-src' });
+		const events = [blocked(SETTINGS_URL), blocked('wss://vsa1.tawk.to/s/')];
+
+		expect(checkOf('settings', { events })).toMatchObject({ status: 'fail', detail: 'Blocked by CSP' });
+		expect(checkOf('connection', { events })).toMatchObject({ status: 'fail', detail: 'Blocked by CSP' });
+	});
+
 	it('Should ignore requests the page cancelled', () => {
 		const events = [makeEvent({ url: SETTINGS_URL, detail: 'net::ERR_ABORTED' })];
 

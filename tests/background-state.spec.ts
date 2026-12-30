@@ -1,5 +1,5 @@
 import { readTimeline, recordEvent, saveReport } from '@/src/event-store';
-import { abandonRequests, openRequestsOf, watchNetwork } from '@/src/network-log';
+import { abandonRequests, isSocketStarted, openRequestsOf, watchNetwork } from '@/src/network-log';
 import { makeEvent, makeReport } from '@/tests/diagnosis/fixtures';
 
 const SETTINGS_URL = 'https://va.tawk.to/v1/widget-settings';
@@ -66,6 +66,18 @@ describe('watchNetwork', () => {
 		await settle();
 
 		expect(await readTimeline(1)).toEqual([]);
+	});
+
+	it('Should know which sockets the page tried to open, until it goes away', () => {
+		const url = 'wss://vsa1.tawk.to/s/?k=1';
+
+		network.start({ ...request, type: 'websocket', url });
+
+		expect(isSocketStarted(1, url)).toBe(true);
+		expect(isSocketStarted(1, 'wss://vsa1.tawk.to/s/?k=2')).toBe(false);
+
+		abandonRequests(1);
+		expect(isSocketStarted(1, url)).toBe(false);
 	});
 
 	it('Should leave opened sockets to the page hook', async () => {
