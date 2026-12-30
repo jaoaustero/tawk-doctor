@@ -1,6 +1,7 @@
 import { severityOf } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 import { failedRequests, isSocketEvent } from '@/src/event-log';
+import { isBlockError } from '@/src/network-error';
 import { parseEmbedUrl } from '@/src/tawk-hosts';
 
 /** Endpoints covered by the settings and session rules. */
@@ -16,7 +17,7 @@ export const scriptHttpError: Rule = ({ events, snapshot }) => {
 	const failed = failedRequests(events).filter(
 		(event) =>
 			!isSocketEvent(event) &&
-			!event.detail?.includes('BLOCKED') &&
+			!isBlockError(event.detail) &&
 			!OWN_RULE_PATHS.some((path) => event.url?.includes(path)),
 	);
 

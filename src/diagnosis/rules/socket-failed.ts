@@ -1,6 +1,7 @@
 import { connectionOutcome, isWidgetMounted } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 import { isCancelled, isDroppedSocket } from '@/src/event-log';
+import { isBlockError } from '@/src/network-error';
 
 /** Failed connections after which the widget hides itself. */
 const HIDE_THRESHOLD = 5;
@@ -10,7 +11,7 @@ const HIDE_THRESHOLD = 5;
  * for blocked requests, and a widget that removed itself to the rule for that.
  *
  * @param ctx - Rule context.
- * @returns A finding with the reason Chrome gives.
+ * @returns A finding with the reason the browser gives.
  */
 export const socketFailed: Rule = ({ events, snapshot }) => {
 	if (connectionOutcome({ events, snapshot }).status !== 'fail') return [];
@@ -21,7 +22,7 @@ export const socketFailed: Rule = ({ events, snapshot }) => {
 		// The widget closes its socket normally when it removes itself.
 		if (event.kind === 'socket-close') return isDroppedSocket(event) || isWidgetMounted(snapshot);
 
-		return event.kind === 'websocket' && !event.detail?.includes('BLOCKED') && !isCancelled(event);
+		return event.kind === 'websocket' && !isBlockError(event.detail) && !isCancelled(event);
 	});
 
 	if (problems.length === 0 || isEndedByTawk) return [];

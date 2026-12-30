@@ -7,5 +7,5 @@
 		"isolatedModules": true,
 		"types": ["chrome", "vitest/globals"]
 	},
-	"include": ["entrypoints", "src", "tests", "wxt.config.ts", "vitest.config.ts", "eslint.config.ts"]
+	"include": [".wxt/wxt.d.ts", "entrypoints", "src", "tests", "wxt.config.ts", "vitest.config.ts", "eslint.config.ts"]
 }

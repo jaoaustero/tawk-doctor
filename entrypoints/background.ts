@@ -2,6 +2,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { diagnoseTab, readPage } from '@/src/diagnosis/diagnose';
 import { createEvent } from '@/src/event-log';
 import { clearTab, recordEvent, saveReport } from '@/src/event-store';
+import { isAbortError } from '@/src/network-error';
 import { abandonRequests, isSocketStarted, watchNetwork } from '@/src/network-log';
 import { type DiagnoseRequest, isClearRequest, isDiagnoseRequest, isPageEventMessage } from '@/src/types';
 
@@ -41,8 +42,16 @@ function leavePage(tabId: number): void {
 	void clearTab(tabId);
 }
 
+/** Firefox's own API, which the Chrome types leave out. */
+declare const browser: { sidebarAction: { toggle(): Promise<void> } };
+
 export default defineBackground(() => {
-	void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+	if (import.meta.env.FIREFOX) {
+		// Firefox opens a sidebar only while it handles the click, so nothing may run before this.
+		chrome.action.onClicked.addListener(() => void browser.sidebarAction.toggle());
+	} else {
+		void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+	}
 
 	watchNetwork();
 
@@ -60,7 +69,8 @@ export default defineBackground(() => {
 
 			if (kind !== 'socket-error') {
 				void recordEvent(createEvent(tab.id, message.event));
-			} else if (!isSocketStarted(tab.id, url)) {
+			} else if (!import.meta.env.FIREFOX && !isSocketStarted(tab.id, url)) {
+				// Firefox reports the violation itself, and tells of a socket only after it looked up the host.
 				void recordEvent(
 					createEvent(tab.id, { source: 'error', kind: 'csp-violation', url, detail: 'connect-src' }),
 				);
@@ -92,7 +102,7 @@ export default defineBackground(() => {
 
 	// A page that does not open shows an error page without a commit. An aborted navigation leaves the old page in place.
 	chrome.webNavigation.onErrorOccurred.addListener(({ tabId, frameId, error }) => {
-		if (frameId === 0 && error !== 'net::ERR_ABORTED') leavePage(tabId);
+		if (frameId === 0 && !isAbortError(error)) leavePage(tabId);
 	});
 
 	chrome.tabs.onRemoved.addListener((tabId) => {

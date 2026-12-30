@@ -31,10 +31,22 @@ const SHARE_LABELS = {
 };
 
 /**
+ * Keeps Firefox from stopping the background script during a check. It does so after 30 seconds without an event, even
+ * while an answer is pending, and a slow page can take that long to load.
+ *
+ * @returns Function that ends it.
+ */
+function keepBackgroundAwake(): () => void {
+	const timer = setInterval(() => void chrome.runtime.sendMessage({ type: 'tawk-doctor:awake' }), 10_000);
+
+	return () => clearInterval(timer);
+}
+
+/**
  * Reads the host of a page the extension can check.
  *
  * @param tab - Tab to read. A tab that opens a link has no address yet, only a pending one.
- * @returns The host, the word "Local file", or null for Chrome's own pages.
+ * @returns The host, the word "Local file", or null for the browser's own pages.
  */
 function siteOf(tab: chrome.tabs.Tab | null): string | null {
 	const url = tab?.url || tab?.pendingUrl;
@@ -84,7 +96,11 @@ export default function App() {
 		setChoice({ siteKey, environment: target });
 		setView('findings');
 		setRunningTabs((tabs) => [...tabs, tabId]);
+
+		const stopKeepingAwake = import.meta.env.FIREFOX ? keepBackgroundAwake() : undefined;
+
 		void chrome.runtime.sendMessage(request).finally(() => {
+			stopKeepingAwake?.();
 			setRunningTabs((tabs) => tabs.filter((id) => id !== tabId));
 		});
 	};
@@ -133,8 +149,8 @@ export default function App() {
 			<main className='p-4 font-sans text-sm text-ink'>
 				<h1 className='sr-only'>Tawk Doctor</h1>
 				<p className='text-muted'>
-					Chrome does not let extensions read this page. Open the site that has the widget, then check it from
-					here.
+					{import.meta.env.FIREFOX ? 'Firefox' : 'Chrome'} does not let extensions read this page. Open the
+					site that has the widget, then check it from here.
 				</p>
 			</main>
 		);

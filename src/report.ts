@@ -29,14 +29,14 @@ function code(text: string): string {
 }
 
 /**
- * Names a browser. The extension runs in Chromium browsers, and all of them call themselves Chrome too.
+ * Names a browser. Every Chromium browser calls itself Chrome too, so the other names come first.
  *
  * @param userAgent - User agent of the page.
- * @returns Name, version and system, or the user agent itself when a phone is emulated that never runs Chromium.
+ * @returns Name, version and system, or the user agent itself when a phone is emulated that runs neither.
  */
 function browserOf(userAgent: string): string {
 	const names: Record<string, string> = { Edg: 'Edge', OPR: 'Opera' };
-	const match = /(Edg|OPR)\/(\d+)/.exec(userAgent) ?? /(Chrome)\/(\d+)/.exec(userAgent);
+	const match = /(Edg|OPR)\/(\d+)/.exec(userAgent) ?? /(Chrome|Firefox)\/(\d+)/.exec(userAgent);
 	const system = ['Windows', 'Android', 'Mac', 'CrOS', 'Linux'].find((name) => userAgent.includes(name));
 
 	return match && system ? `${names[match[1]] ?? match[1]} ${match[2]} on ${system}` : userAgent;

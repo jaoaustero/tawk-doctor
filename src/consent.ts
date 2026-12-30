@@ -2,7 +2,7 @@ const CONSENT_KEY = 'data-use-accepted';
 
 /**
  * Checks whether the user agreed to what the extension reads. The Chrome Web Store requires this before any data is
- * collected.
+ * collected, and Firefox users get the same notice.
  *
  * @returns True once the user agreed in this browser.
  */

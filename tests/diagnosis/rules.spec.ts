@@ -90,6 +90,14 @@ describe('scriptBlocked', () => {
 		expect(scriptBlocked(makeContext({ events, snapshot }))[0].severity).toBe('warn');
 	});
 
+	it('Should name the tracking protection of Firefox', () => {
+		const tracked = makeEvent({ detail: 'NS_ERROR_TRACKING_URI' });
+		const cancelled = makeEvent({ detail: 'NS_ERROR_ABORT' });
+
+		expect(scriptBlocked(makeContext({ events: [tracked] }))[0].title).toContain('Firefox tracking protection');
+		expect(scriptBlocked(makeContext({ events: [tracked, cancelled] }))[0].title).toContain('an extension');
+	});
+
 	it('Should return nothing when no request was blocked', () => {
 		expect(scriptBlocked(makeContext({ events: [makeEvent({ status: 200 })] }))).toEqual([]);
 	});

@@ -1,3 +1,4 @@
+import { isAbortError, isNetworkError } from '@/src/network-error';
 import { redact } from '@/src/redact';
 import { environmentOf, type TawkEnvironment } from '@/src/tawk-hosts';
 import type { TimelineEvent } from '@/src/types';
@@ -99,20 +100,20 @@ export function eventsForEnvironment(events: TimelineEvent[], environment: TawkE
  * @returns True for cancelled requests and sockets.
  */
 export function isCancelled(event: TimelineEvent): boolean {
-	return event.detail === 'net::ERR_ABORTED';
+	return isAbortError(event.detail);
 }
 
 /**
  * Checks whether a request got no usable answer. A request the page cancelled itself does not count.
  *
  * @param event - Event to check.
- * @returns True for HTTP errors, network errors reported by Chrome, and requests without an answer.
+ * @returns True for HTTP errors, network errors reported by the browser, and requests without an answer.
  */
 export function isFailedRequest(event: TimelineEvent): boolean {
 	if (event.status !== undefined) return event.status >= 400;
 	if (event.detail === NO_ANSWER) return true;
 
-	return event.detail?.startsWith('net::') === true && !isCancelled(event);
+	return isNetworkError(event.detail) && !isCancelled(event);
 }
 
 /**

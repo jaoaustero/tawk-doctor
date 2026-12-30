@@ -1,6 +1,6 @@
 # Tawk Doctor
 
-Chrome extension that helps support diagnose why the Tawk.to chat widget is missing or hidden on a customer site.
+Chrome and Firefox extension that helps support diagnose why the Tawk.to chat widget is missing or hidden on a customer site.
 
 ## Requirements
 
@@ -19,7 +19,10 @@ npm install
 | --- | --- |
 | `npm run dev` | Dev build with reload, loads into Chrome |
 | `npm run build` | Production build into `.output/chrome-mv3` |
-| `npm run zip` | Package the extension for distribution |
+| `npm run zip` | Package the Chrome build for the Chrome Web Store |
+| `npm run dev:firefox` | Dev build with reload, loads into Firefox |
+| `npm run build:firefox` | Production build into `.output/firefox-mv3` |
+| `npm run zip:firefox` | Package the Firefox build and its source code for Mozilla |
 | `npm test` | Unit tests (Vitest) |
 | `npm run lint` | ESLint with Prettier |
 | `npm run type-check` | TypeScript check |
@@ -30,6 +33,24 @@ npm install
 2. Open `chrome://extensions`, enable Developer mode.
 3. Click **Load unpacked** and select `.output/chrome-mv3`.
 4. Open a site with Tawk, then click the Tawk Doctor icon to open the side panel.
+
+## Load in Firefox
+
+Needs Firefox 153 or newer.
+
+1. Run `npm run build:firefox`.
+2. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on**.
+3. Select `.output/firefox-mv3/manifest.json`. Firefox removes it again when it closes.
+4. Open a site with Tawk, then click the Tawk Doctor icon to open the sidebar.
+
+Other people can only install a version that Mozilla signed. The add-on ID in `wxt.config.ts` ties updates to the first
+signed version, so never change it.
+
+### Rebuild the Firefox package (for Mozilla reviewers)
+
+On Linux or macOS with Node 20.13.1 and the npm that comes with it, run `npm ci` and `npm run build:firefox` in the
+unpacked source archive. The result in `.output/firefox-mv3` is the submitted extension. All dependencies are public npm
+packages, in the versions of `package-lock.json`.
 
 ## What it does
 
@@ -44,7 +65,7 @@ evidence and Help Center articles.
 - **Timeline:** Tawk requests, socket events, console errors and CSP violations. Clears itself when the page changes.
 - **Share report:** copies the report as Markdown, and as HTML for editors such as Slack that keep pasted formatting.
 
-The first time the panel opens, it explains what the extension reads. Nothing is recorded until the user agrees, as the
+In Firefox the panel is a sidebar. The first time the panel opens, it explains what the extension reads. Nothing is recorded until the user agrees, as the
 Chrome Web Store requires.
 
 Session and visitor ids are removed before anything is stored, shown or shared.

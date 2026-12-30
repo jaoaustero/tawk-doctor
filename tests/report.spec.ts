@@ -27,6 +27,14 @@ describe('buildMarkdownReport', () => {
 		]);
 	});
 
+	it('Should name Firefox', () => {
+		const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0';
+
+		expect(buildMarkdownReport(makeReport({ snapshot: makeSnapshot({ userAgent }) }), [])).toContain(
+			'- Browser: Firefox 162 on Windows',
+		);
+	});
+
 	it('Should list each finding with its evidence and guides', () => {
 		const markdown = buildMarkdownReport(makeReport({ findings: [refused] }), []);
 
