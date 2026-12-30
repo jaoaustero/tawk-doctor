@@ -17,7 +17,6 @@ export const consentRequired: Rule = ({ events }) => {
 			title: 'Visitor must accept a consent form before chatting',
 			why: 'Consent is required for this visitor region, so the widget shows the consent form first.',
 			evidence: ['session flag rcf: true'],
-			kbTags: ['consent', 'gdpr'],
 		},
 	];
 };

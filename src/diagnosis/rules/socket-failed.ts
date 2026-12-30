@@ -1,31 +1,40 @@
+import { connectionOutcome, isWidgetMounted } from '@/src/diagnosis/load-path';
 import type { Rule } from '@/src/diagnosis/types';
 
-/** Number of failed socket attempts after which the widget hides itself. */
+/** Failed connections after which the widget hides itself. */
 const HIDE_THRESHOLD = 5;
 
 /**
- * Reports WebSocket failures. Five failures in a row make the widget hide itself.
+ * Reports a live connection that never opened, or did not stay open. Sockets blocked by the browser belong to the rule
+ * for blocked requests, and a widget that removed itself to the rule for that.
  *
  * @param ctx - Rule context.
- * @returns A finding when the socket failed.
+ * @returns A finding with the reason Chrome gives.
  */
-export const socketFailed: Rule = ({ events }) => {
-	const errors = events.filter((event) => event.kind === 'socket-error').length;
-	const opened = events.some((event) => event.kind === 'socket-open');
+export const socketFailed: Rule = ({ events, snapshot }) => {
+	if (connectionOutcome({ events, snapshot }).status !== 'fail') return [];
 
-	if (errors === 0 || opened) return [];
+	const isOpened = events.some((event) => event.kind === 'socket-open');
+	const problems = events.filter(({ kind, detail }) => {
+		return kind === 'socket-close' || (kind === 'websocket' && !detail?.includes('BLOCKED'));
+	});
+
+	if (problems.length === 0 || (isOpened && !isWidgetMounted(snapshot))) return [];
 
 	return [
 		{
 			id: 'socket-failed',
-			severity: errors >= HIDE_THRESHOLD ? 'error' : 'warn',
-			title:
-				errors >= HIDE_THRESHOLD ?
-					'Live connection failed repeatedly, so the widget hides itself'
-				:	'Live connection to Tawk failed',
-			why: 'A firewall, proxy or network policy may block WebSocket connections (wss) to Tawk.',
-			evidence: [`socket errors: ${errors}`, 'socket opened: no'],
-			kbTags: ['websocket', 'firewall', 'proxy'],
+			severity: 'error',
+			title: isOpened ? 'The live connection to Tawk drops' : 'The live connection to Tawk fails',
+			why: `A firewall, proxy or VPN may block WebSocket (wss) traffic. After ${HIDE_THRESHOLD} failures the widget hides itself.`,
+			evidence: [
+				isOpened ? `Closed or failed: ${problems.length}` : `Failed attempts: ${problems.length}`,
+				...problems.map(({ kind, detail, url }) => {
+					const reason = kind === 'socket-close' ? `Closed, ${detail ?? 'no code'}` : (detail ?? 'Failed');
+
+					return `${reason}: ${url?.split('?')[0] ?? 'unknown URL'}`;
+				}),
+			],
 		},
 	];
 };

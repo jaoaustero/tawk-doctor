@@ -31,12 +31,30 @@ npm install
 3. Click **Load unpacked** and select `.output/chrome-mv3`.
 4. Open a site with Tawk, then click the Tawk Doctor icon to open the side panel.
 
-## Current scope
+## What it does
 
-- **Timeline:** captures Tawk network requests, WebSocket open/close, console errors and CSP violations per tab.
-- **Run diagnosis:** reads the page (loader, mount points, computed styles), fetches widget settings from `va.tawk.to`, and runs six rules:
-  embed missing, requests blocked by the browser, failed settings request, repeated socket failures,
-  visibility settings that hide the widget for this device (and `autoStart`), and page CSS that hides or covers the launcher.
-- **Checks:** every run lists the raw facts it used, so support can rule things out.
+**Run diagnosis** reloads the page, records the widget's requests and socket, and shows how far the widget got: embed
+code, script, settings, session, live connection, visible on the page. The cause sits at the step where it stopped, with
+evidence and Help Center articles.
 
-The knowledge base links and the remaining rules come in later phases (see `PLAN.md`).
+- **Staging / Production:** picks the deployment to check, `talk.lv` or `tawk.to`. It follows the page until you choose.
+- **Clear:** drops the findings and the timeline of the tab.
+- **Settings:** the `widget-settings` response without the online, offline, away and prechat states. The check asks Tawk
+  for it directly, so it works even when the widget never starts.
+- **Timeline:** Tawk requests, socket events, console errors and CSP violations. Clears itself when the page changes.
+- **Share report:** copies the report as Markdown, and as HTML for editors such as Slack that keep pasted formatting.
+
+Session and visitor ids are removed before anything is stored, shown or shared.
+
+## Causes it recognizes
+
+| Step | Causes |
+| --- | --- |
+| Embed code | Not on the page, ids missing, page uses the other deployment |
+| Widget script | Held back by a cookie banner, wrong ids, CSP, ad blocker, HTTP or network error, old Prototype.js, console errors |
+| Widget settings | Refused, server error, no answer |
+| Visitor session | Refused (such as a banned property), server error, no answer, cookies blocked, consent form |
+| Live connection | Socket failed, dropped or got no answer, visitor banned, property disabled |
+| Visible on the page | Hidden while offline, by schedule, by device, by `autoStart` or `hideWidget()`, by the site's CSS, or covered |
+
+The rules live in `src/diagnosis/rules/`. To change the articles shown for a cause, edit `src/kb/articles.json`.
